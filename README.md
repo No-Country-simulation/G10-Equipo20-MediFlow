@@ -15,13 +15,13 @@ La inteligencia artificial apoya la lectura y extracción de información. El si
 
 ## Acceso a la plataforma
 
-**[Abrir MediFlow](https://3.17.63.167)**
+**[Abrir MediFlow](https://3.15.43.77)**
 
 | Espacio | Acceso | ¿Qué permite? |
 | --- | --- | --- |
-| Pacientes | [Iniciar sesión](https://3.17.63.167/login) | Consultar los documentos asociados a su identidad. |
-| Nuevos pacientes | [Crear una cuenta](https://3.17.63.167/registro) | Registrarse con país, identificación, email y contraseña. |
-| Personal autorizado | [Acceso administrativo](https://3.17.63.167/administradores) | Gestionar documentos, pacientes, bandejas y revisión según sus permisos. |
+| Pacientes | [Iniciar sesión](https://3.15.43.77/login) | Consultar los documentos asociados a su identidad. |
+| Nuevos pacientes | [Crear una cuenta](https://3.15.43.77/registro) | Registrarse con país, identificación, email y contraseña. |
+| Personal autorizado | [Acceso administrativo](https://3.15.43.77/administradores) | Gestionar documentos, pacientes, bandejas y revisión según sus permisos. |
 
 ## Qué hace diferente a MediFlow
 

@@ -29,8 +29,9 @@ def evidence_supported(content, evidence):
     return literal_present(evidence.quote, next((p.text for p in content.pages if p.page == evidence.page), ""))
 
 
-def describe_validation(validation, extraction):
+def describe_validation(validation, extraction, content=None):
     from app.schemas.processing import ValidationIssue, FieldCheck
+    from app.services.validation_guidance import describe_issue, quantity_as_duration
     fields = extraction.fields if extraction else []
     validation.details = []
     validation.field_checks = []
@@ -51,7 +52,13 @@ def describe_validation(validation, extraction):
             validation.field_checks.append(FieldCheck(name=name, status="MISSING", issues=[code]))
         if code.startswith("FIELD_CONFLICT:"):
             name = code.split(":", 1)[1]
-        validation.details.append(ValidationIssue(code=code, category="MISSING" if code.startswith("MISSING_") or code == "NO_EXTRACTED_FIELDS" else "INCONSISTENCY", field=name, evidence=evidence))
+        validation.details.append(describe_issue(code, fields, content,
+            category="MISSING" if code.startswith("MISSING_") or code == "NO_EXTRACTED_FIELDS" else "INCONSISTENCY"))
+    # Older stored results also receive guidance without altering their history.
+    for index, field in enumerate(fields):
+        code = f'FIELD_{index}_QUANTITY_AS_DURATION'
+        if quantity_as_duration(field) and code not in validation.issues:
+            validation.details.append(describe_issue(code, fields, content, category='WARNING'))
     if fields and not any(f.name == "professional_license" for f in fields):
         validation.details.append(ValidationIssue(code="PROFESSIONAL_LICENSE_NOT_PRESENT", category="WARNING", field="professional_license"))
     for field in fields:
@@ -92,6 +99,9 @@ def validate_processing(content: ContentResult, classification: ClassificationRe
         issues.append("NO_EXTRACTED_FIELDS")
     else:
         for index, field in enumerate(extraction.fields):
+            from app.services.validation_guidance import quantity_as_duration
+            if quantity_as_duration(field):
+                issues.append(f"FIELD_{index}_QUANTITY_AS_DURATION")
             if not evidence_supported(content, field.evidence):
                 issues.append(f"FIELD_{index}_EVIDENCE_NOT_FOUND")
             elif not literal_present(field.value, field.evidence.quote):
@@ -134,4 +144,4 @@ def validate_processing(content: ContentResult, classification: ClassificationRe
             if len(values) > 1:
                 issues.append("FIELD_CONFLICT:" + name)
     return describe_validation(ValidationResult(valid=not issues, requires_human_review=bool(issues), issues=issues,
-                              rule_version="documentary-v5"), extraction)
+                              rule_version="documentary-v6"), extraction, content)

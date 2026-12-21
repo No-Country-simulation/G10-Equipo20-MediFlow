@@ -1,16 +1,21 @@
-import { Component, inject, signal, OnInit, OnDestroy } from "@angular/core";
+import { Component, inject, signal, OnInit, OnDestroy, ViewChild } from "@angular/core";
 import { ActivatedRoute, Router, RouterLink } from "@angular/router";
 import { DatePipe, JsonPipe } from "@angular/common";
 import { Api, ApiError } from "./api";
-import { DocumentRecord, Result, StateEvent, ReviewAudit, ProcessingJob, Backup, SlackNotification, SlackStatus, label } from "./models";
+import { DocumentRecord, Result, StateEvent, ReviewAudit, ProcessingJob, Backup, SlackNotification, SlackStatus, Patient, label } from "./models";
 import { ReviewForm } from "./review.form";
+import { ValidationIssues } from './validation-issues';
 import { Subscription } from "rxjs";
 @Component({
   selector: "app-detail",
-  imports: [RouterLink, DatePipe, JsonPipe, ReviewForm],
+  imports: [RouterLink, DatePipe, JsonPipe, ReviewForm, ValidationIssues],
   templateUrl: "./detail.page.html",
 })
 export class DetailPage implements OnInit, OnDestroy {
+  @ViewChild(ReviewForm) reviewForm?: ReviewForm;
+  validationIssues() { return this.result()?.validation?.details?.filter(issue => issue.category !== 'WARNING' || issue.suggested_field) || []; }
+  issuesForField(index: number) { return this.validationIssues().filter(issue => issue.index === index); }
+  editField(index: number) { this.mobilePanel.set('result'); this.reviewForm?.editField(index); }
   api = inject(Api);
   route = inject(ActivatedRoute);
   router = inject(Router);
@@ -30,6 +35,17 @@ export class DetailPage implements OnInit, OnDestroy {
   backups = signal<Backup[]>([]);
   notifications = signal<SlackNotification[]>([]);
   slackStatus = signal<SlackStatus | null>(null);
+  patientRecord = signal<Patient | null>(null);
+  patientName() {
+    return this.patientRecord()?.name?.trim()
+      || this.result()?.extraction?.fields.find(field => field.name === 'patient_name')?.value.trim()
+      || 'Ver paciente';
+  }
+  slackMessage() {
+    const notices = this.notifications();
+    if (notices.length && notices.every(notice => notice.status === 'SENT')) return 'Slack: aviso enviado.';
+    return this.slackStatus() ? label(this.slackStatus()!.reason) : 'Slack: no se pudo consultar el estado del envío.';
+  }
   async retryNotification(notification: SlackNotification) {
     if (notification.status === 'UNKNOWN' && !confirm('Slack podría haber recibido el aviso. Reenviarlo podría duplicarlo. ¿Reenviar?')) return;
     try { await this.api.retryNotification(this.id, notification.id); await this.load(); }
@@ -71,7 +87,7 @@ export class DetailPage implements OnInit, OnDestroy {
       this.id = params.get('id')!;
       this.sequence++;
       clearTimeout(this.pollTimer); this.job.set(null); this.textOriginal.set(""); this.notifications.set([]); this.slackStatus.set(null);
-      this.doc.set(null); this.result.set(null); this.history.set([]); this.reviews.set([]); this.error.set('');
+      this.doc.set(null); this.result.set(null); this.patientRecord.set(null); this.history.set([]); this.reviews.set([]); this.error.set('');
       this.fileError.set(''); this.previewError.set(''); this.pageNumber.set(1); this.pageCount.set(1);
       if (this.original()) URL.revokeObjectURL(this.original()!);
       if (this.previewImage()) URL.revokeObjectURL(this.previewImage()!);
@@ -95,6 +111,8 @@ export class DetailPage implements OnInit, OnDestroy {
   private async openCase() {
     const seq = this.sequence;
     this.updateNeighbors(); await this.load();
+    const anchor = this.route.snapshot.fragment;
+    if (seq === this.sequence && anchor && /^dato-\d+$/.test(anchor)) setTimeout(() => this.scrollToField(anchor));
     if (seq === this.sequence && this.doc() && (this.doc()!.status !== 'RECHAZADO' || !!this.result())) await this.loadOriginal();
   }
   async load() {
@@ -114,11 +132,13 @@ export class DetailPage implements OnInit, OnDestroy {
       this.doc.set(doc); this.result.set(result);
       this.history.set(history);
       this.reviews.set(reviews);
-      const [job, backups, notifications, slackStatus] = await Promise.all([this.api.latestJob(id).catch(() => null), this.api.backups(id).catch(() => []), this.api.notifications(id).catch(() => []), this.api.notificationStatus(id).catch(() => null)]);
+      const patientId = this.patientId();
+      const [job, backups, notifications, slackStatus, patient] = await Promise.all([this.api.latestJob(id).catch(() => null), this.api.backups(id).catch(() => []), this.api.notifications(id).catch(() => []), this.api.notificationStatus(id).catch(() => null), patientId && this.api.can('PATIENTS_READ') ? this.api.patient(patientId).catch(() => null) : Promise.resolve(null)]);
       if (seq !== this.sequence || this.destroyed) return;
       this.job.set(job?.id ? job : null); this.backups.set(Array.isArray(backups) ? backups : []);
       this.notifications.set(Array.isArray(notifications) ? notifications : []);
       this.slackStatus.set(slackStatus?.reason ? slackStatus : null);
+      this.patientRecord.set(patient);
       clearTimeout(this.pollTimer);
       if (this.activeJob() || this.backups().some(b => b.status === 'PENDING') || this.notifications().some(n => n.status === 'PENDING' || n.will_retry)) this.pollTimer = setTimeout(() => void this.load(), 2000);
     } catch (e) {

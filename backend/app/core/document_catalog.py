@@ -49,7 +49,7 @@ TYPE_FIELDS = {
     "LABORATORY_RESULT": ("test_name", "test_result", "reference_range"),
     "LABORATORY_ORDER": ("ordered_test",),
     "PRESCRIPTION": ("medication_name", "medication_dose", "medication_frequency", "medication_route",
-                     "medication_duration", "medication_concentration"),
+                     "medication_duration", "medication_concentration", "medication_quantity"),
     "PROCEDURE_ORDER": ("requested_procedure", "procedure_indication"),
     "MEDICAL_CERTIFICATE": ("certificate_purpose", "certificate_period"),
 }

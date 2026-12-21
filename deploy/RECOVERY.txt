@@ -1,0 +1,60 @@
+Recuperación de MediFlow después de detener/iniciar EC2
+
+Causas del incidente de 20/10/2026:
+- La IPv4 pública dinámica cambió; Nginx y PUBLIC_FRONTEND_URL conservaban la
+  dirección anterior y redirigían las visitas hacia ella. El certificado cubría
+  esa IP anterior, por lo que tampoco era válido para la nueva dirección.
+- Solo el worker tenía política de reinicio. Base de datos, API e interfaz
+  permanecían detenidas después del arranque de la instancia.
+
+Correcciones:
+- restart: unless-stopped para base de datos, API e interfaz.
+- mediflow-start.service habilitado al arrancar, después de red, Docker y Nginx.
+- start_ec2.py consulta la IP pública por IMDSv2, sin credenciales IAM.
+- Para una IP nueva habilita HTTP-01 y emite un certificado público de
+  Let's Encrypt con el perfil shortlived; para la misma IP reutiliza el
+  certificado vigente. Certbot mantiene la renovación automática periódica.
+- Reescribe la configuración de Nginx, el enlace canónico HTTPS y
+  PUBLIC_FRONTEND_URL; levanta el conjunto de servicios con esperas de salud.
+- Retira de Certbot únicamente el certificado de la IP anterior de MediFlow.
+- Conserva el volumen Postgres, los originales y los respaldos en R2.
+- El reinicio del servicio es idempotente; no requiere reiniciar la instancia.
+
+Instalación realizada en este host:
+  sudo install -m 0755 deploy/start_ec2.py /usr/local/sbin/mediflow-start
+  sudo install -m 0644 deploy/mediflow-start.service /etc/systemd/system/
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now mediflow-start.service
+
+Requisitos: Certbot snap >=5.4, Nginx instalado y sitio mediflow habilitado,
+Docker Compose e imágenes construidas, .env existente y puertos TCP 80/443
+accesibles públicamente. Los certificados de IP duran aproximadamente 6 días;
+la renovación requiere que la instancia esté encendida y HTTP-01 accesible.
+El servicio vuelve a intentar el arranque cada minuto si falla la red o ACME.
+No imprime .env ni credenciales. El proyecto debe conservar su ruta o debe
+actualizarse --project-dir en la unidad systemd.
+
+Operación:
+  sudo systemctl restart mediflow-start.service
+  sudo journalctl -u mediflow-start.service --no-pager -n 60
+  sudo /snap/bin/certbot renew --dry-run --run-deploy-hooks --no-random-sleep-on-renew
+  docker compose --profile ui ps
+
+Verificación realizada:
+- Recuperación real del servicio y segundo arranque idempotente.
+- Certificado válido para la nueva IP, HTTP -> HTTPS, inicio/cierre de sesión,
+  comprobación de Origin y cookies seguras.
+- Simulación de renovación con recarga de Nginx exitosa.
+- Tres pruebas de infraestructura: cambio de IP, misma IP, rechazo de metadatos
+  privados y uso de token IMDSv2. Ejecutar:
+    python3 -m unittest discover -s deploy -p 'test_*.py' -v
+
+La IP seguirá cambiando si EC2 le asigna otra dirección dinámica. El servicio
+restaura la configuración del sitio, pero los enlaces antiguos ya publicados
+en Slack conservan su antigua dirección. Para mantener los mismos enlaces
+entre paradas se necesita una Elastic IP o un dominio estable.
+
+Referencia AWS:
+https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/how-ec2-instance-stop-start-works.html
+Referencia Let's Encrypt:
+https://letsencrypt.org/2026/03/11/shorter-certs-certbot

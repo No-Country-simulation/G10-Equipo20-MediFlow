@@ -148,17 +148,80 @@ def test_designed_slack_notice_preserves_filename_and_explicit_channel_mention(e
         validation=ValidationResult(valid=False, requires_human_review=True,
             issues=['MISSING_REQUIRED_FIELD:medication_frequency', 'INCOMPLETE_ENTITY:medication-1']))
     payload = notification_payload(document, result, get_settings(), event=event, destination_name='Bandeja de prueba')
+    blocks = payload['blocks'] + [block for attachment in payload.get('attachments', []) for block in attachment.get('blocks', [])]
     assert payload['text'].count('<!channel>') == 1
     assert '<!everyone>' not in payload['text']
     assert '&lt;!everyone&gt;' in payload['text']
     assert payload['blocks'][0]['type'] == 'header'
-    filename_block = payload['blocks'][2]['text']
+    filename_block = blocks[2]['text']
     assert filename_block['type'] == 'plain_text' and filename in filename_block['text']
     assert payload['blocks'][1]['text']['text'].startswith('<!channel>')
-    assert payload['blocks'][-1]['elements'][0]['url'].endswith('/documents/' + str(document.document_id))
+    assert blocks[-1]['elements'][0]['url'].endswith('/documents/' + str(document.document_id))
     assert not payload['unfurl_links'] and not payload['unfurl_media']
     if event == 'REVIEW':
         assert 'Falta frecuencia de administración.' in payload['text']
         assert 'MISSING_REQUIRED_FIELD' not in payload['text']
     if event == 'URGENT':
         assert 'procesamiento en curso' in payload['text']
+        assert payload['attachments'][0]['color'] == '#D92D20'
+        assert '🚨 ALERTA URGENTE' in blocks[0]['text']['text']
+    else:
+        assert 'attachments' not in payload
+
+
+@pytest.mark.parametrize('statuses,expected', [
+    ([], 'NOT_SCHEDULED'), (['SENT'], 'SENT'), (['SENT', 'SENT'], 'SENT'),
+    (['PENDING'], 'PENDING'), (['FAILED'], 'FAILED'), (['UNKNOWN'], 'UNKNOWN'),
+    (['SENT', 'FAILED'], 'PARTIAL'), (['SENT', 'PENDING'], 'PARTIAL'),
+])
+def test_delivery_summary_reports_real_delivery(statuses, expected):
+    from app.services.notifications import notification_delivery_summary
+    rows = [SimpleNamespace(status=status, retryable=False, attempts=1) for status in statuses]
+    summary = notification_delivery_summary(rows)
+    assert summary['delivery_status'] == expected
+    assert summary['sent_count'] == statuses.count('SENT')
+    assert summary['total_count'] == len(statuses)
+
+
+def test_exhausted_retries_are_not_reported_as_pending():
+    from app.services.notifications import notification_delivery_summary
+    row = SimpleNamespace(status='FAILED', retryable=True, attempts=3)
+    assert notification_delivery_summary([row], 3)['delivery_status'] == 'FAILED'
+    assert notification_delivery_summary([row], 4)['delivery_status'] == 'PENDING'
+
+
+def test_routine_document_with_sent_destination_notice_is_reported_sent(client, session):
+    document = Document(document_id=uuid4(), original_filename='routine.pdf', format='pdf', size_bytes=1,
+        received_at=datetime.now(UTC), status='ENTREGADO', country='CO', processing_attempts=1,
+        storage_backend='local', patient_match_status='NOT_EVALUATED', processing_result={
+            'document_id': None, 'status': 'ENTREGADO'})
+    from app.schemas.processing import ProcessingResult
+    result = ProcessingResult(document_id=document.document_id, status='ENTREGADO',
+        processed_at=datetime.now(UTC), model='test', priority=PriorityResult(level='ROUTINE', source='DEFAULT'))
+    document.processing_result = result.model_dump(mode='json')
+    session.add(document); session.flush()
+    session.add(SlackNotification(document_id=document.document_id, level='DELIVERED',
+        destination_code='HISTORIA_CLINICA', status='SENT', payload={'text': 'test'},
+        attempts=1, retryable=False, retry_at=datetime.now(UTC), created_at=datetime.now(UTC), sent_at=datetime.now(UTC)))
+    session.flush()
+    response = client.get(f'/documents/{document.document_id}/notifications/status')
+    assert response.status_code == 200, response.text
+    status = response.json()
+    assert status['eligible'] is False
+    assert status['priority_reason'] == 'SLACK_ROUTINE_NOT_NOTIFIED'
+    assert status['reason'] == 'SLACK_DELIVERY_SENT'
+    assert status['delivery_status'] == 'SENT' and status['sent_count'] == 1
+
+
+@pytest.mark.parametrize('event,urgent_channel', [('URGENT', False), ('CRITICAL', False), ('DELIVERED', True), ('REVIEW', False), ('DELIVERED', False)])
+def test_red_siren_format_is_limited_to_urgency_channel(event, urgent_channel):
+    from app.services.slack_message import notification_payload
+    document = SimpleNamespace(document_id=uuid4(), original_filename='prueba.pdf', country='CO')
+    result = SimpleNamespace(priority=PriorityResult(level='URGENT', source='DEFAULT'), classification=None, validation=None)
+    payload = notification_payload(document, result, get_settings(), event=event,
+        destination_name='Destino', urgent_channel=urgent_channel)
+    colored = event in ('URGENT', 'CRITICAL') or urgent_channel
+    assert bool(payload.get('attachments')) == colored
+    if colored:
+        assert payload['attachments'][0]['color'] == '#D92D20'
+        assert payload['blocks'][0]['text']['text'].startswith('🚨')

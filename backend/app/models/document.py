@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Uuid, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Uuid, text, case, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -42,4 +42,10 @@ class Document(Base):
 
     @property
     def priority(self):
-        return ((self.processing_result or {}).get("priority") or {}).get("level", "UNASSESSED")
+        priority = (self.processing_result or {}).get("priority") or {}
+        return 'AMBIGUOUS' if priority.get('ambiguous') else priority.get('level', 'UNASSESSED')
+
+    @classmethod
+    def priority_expression(cls):
+        return case((cls.processing_result['priority']['ambiguous'].astext == 'true', 'AMBIGUOUS'),
+                    else_=func.coalesce(cls.processing_result['priority']['level'].astext, 'UNASSESSED'))

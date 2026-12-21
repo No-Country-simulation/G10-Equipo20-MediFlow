@@ -1,0 +1,17 @@
+[Unit]
+Description=Restore MediFlow services, public IP and HTTPS after EC2 startup
+Wants=network-online.target
+Requires=docker.service nginx.service
+After=network-online.target docker.service nginx.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mediflow-start --project-dir /home/ubuntu/G10-Equipo20-MediFlow
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=60
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

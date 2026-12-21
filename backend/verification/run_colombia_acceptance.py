@@ -33,7 +33,8 @@ CASES = [
 ]
 
 
-def run(directory, report_path):
+def run(directory, report_path, cases=CASES, expectations=None, base_url='http://frontend'):
+    expectations = expectations or {}
     report = json.loads(report_path.read_text()) if report_path.exists() else {'country': 'CO', 'cases': {}}
     def save():
         report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,7 +57,7 @@ def run(directory, report_path):
             report['inboxes'] = [{'code': d.code, 'configured': bool(d.slack_webhook_url),
                 'source': 'SLACK_WEBHOOK_URL_URGENTE' if d.code == 'COLA_URGENCIAS_MEDICAS'
                     else 'SLACK_WEBHOOK_URL' if d.slack_webhook_url == general else 'DESTINATION_WEBHOOK'} for d in configured]
-            with httpx.Client(base_url='http://frontend', cookies={'mediflow_session': token}, timeout=30) as client:
+            with httpx.Client(base_url=base_url, cookies={'mediflow_session': token}, timeout=30) as client:
                 def request(method, path, **kwargs):
                     response = client.request(method, '/api' + path, **kwargs)
                     if response.status_code >= 400:
@@ -64,7 +65,7 @@ def run(directory, report_path):
                         raise RuntimeError(f'{method} {path}: HTTP {response.status_code} {response.text[:1000]}')
                     return response
                 assert request('GET', '/config').json()['default_country'] == 'CO'
-                for filename, destination, status, kind, identity, ocr in CASES:
+                for filename, destination, status, kind, identity, ocr in cases:
                     path = directory / filename
                     digest = hashlib.sha256(path.read_bytes()).hexdigest()
                     item = report['cases'].get(filename)
@@ -83,7 +84,8 @@ def run(directory, report_path):
                 last = {}
                 while time.monotonic() < deadline:
                     all_done = True
-                    for filename, destination, status, kind, identity, ocr in CASES:
+                    for filename, destination, status, kind, identity, ocr in cases:
+                        expected = expectations.get(filename, {})
                         item = report['cases'][filename]
                         document_id = item['document_id']
                         document = request('GET', f'/documents/{document_id}').json()
@@ -101,6 +103,8 @@ def run(directory, report_path):
                             assert notice.payload['text'].startswith('<!channel>'), 'Missing Slack broadcast'
                             assert filename in notice.payload['text'], 'Missing original filename in Slack fallback'
                             blocks = notice.payload.get('blocks', [])
+                            blocks = blocks + [block for attachment in notice.payload.get('attachments', [])
+                                               for block in attachment.get('blocks', [])]
                             assert any(b.get('type') == 'header' for b in blocks), 'Missing Slack design header'
                             assert any(filename in b.get('text', {}).get('text', '') for b in blocks), 'Missing filename in Slack blocks'
                             assert any('<!channel>' in b.get('text', {}).get('text', '') for b in blocks), 'Missing Slack broadcast block'
@@ -123,17 +127,19 @@ def run(directory, report_path):
                             assert item['methods'] and all(m in ('openai_ocr', 'gemini_ocr') for m in item['methods'])
                             assert job['provider_calls'].get('ocr') == 1, (filename, job['provider_calls'])
                         else:
-                            assert item['methods'] == ['embedded_text']
+                            assert item['methods'] and all(method == 'embedded_text' for method in item['methods'])
+                            assert job['provider_calls'].get('ocr', 0) == 0
                         if status == 'ENTREGADO':
                             assert result['routing']['destination'] == destination
                             assert result['routing']['delivery_status'] == 'DELIVERED_LOCAL'
                             assert result['validation']['valid'] and not item['issues']
                         else:
                             assert result['routing'] is None
-                            assert 'MISSING_REQUIRED_FIELD:medication_frequency' in item['issues']
+                            required_issues = expected.get('required_issues', ['MISSING_REQUIRED_FIELD:medication_frequency'])
+                            assert all(issue in item['issues'] for issue in required_issues), (filename, item['issues'])
                         expected_priority = 'URGENT' if destination == 'COLA_URGENCIAS_MEDICAS' else 'ROUTINE'
                         assert result['priority']['level'] == expected_priority
-                        assert not result['priority']['ambiguous']
+                        assert result['priority']['ambiguous'] == expected.get('ambiguous', False)
                         inbox = request('GET', '/documents', params={'country': 'CO', 'destination': destination,
                             'q': document_id}).json()
                         assert document_id in {d['document_id'] for d in inbox['items']}, (filename, 'Absent from inbox')
@@ -156,7 +162,7 @@ def run(directory, report_path):
                     time.sleep(3)
                 else:
                     raise RuntimeError('Timed out waiting for processing, Slack or R2 backups; inspect report')
-                for filename, *_ in CASES:
+                for filename, *_ in cases:
                     item = report['cases'][filename]
                     original = request('GET', f"/documents/{item['document_id']}/file").content
                     assert hashlib.sha256(original).hexdigest() == item['sha256'], 'R2 original changed'
@@ -183,7 +189,7 @@ def run(directory, report_path):
                 report['passed'] = True
                 report.pop('failure', None)
                 save()
-                print('PASS: three Colombian cases, OCR, fields, inboxes, real Slack and R2 verified.', flush=True)
+                print(f'PASS: {len(cases)} Colombian cases, content, fields, priority, inboxes, real Slack and R2 verified.', flush=True)
         except Exception as exc:
             report['passed'] = False
             report['failure'] = str(exc)
@@ -197,5 +203,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('fixtures', type=Path)
     parser.add_argument('report', type=Path)
+    parser.add_argument('--manifest', type=Path, help='Optional JSON array of case expectations')
+    parser.add_argument('--base-url', default='http://frontend', help='Use the public HTTPS URL to test both proxies')
     args = parser.parse_args()
-    run(args.fixtures, args.report)
+    cases, expectations = CASES, {}
+    if args.manifest:
+        manifest = json.loads(args.manifest.read_text())
+        cases = [(item['filename'], item['destination'], item['status'], item['kind'],
+                  item['identity'], item.get('ocr', False)) for item in manifest]
+        expectations = {item['filename']: item for item in manifest}
+    run(args.fixtures, args.report, cases, expectations, args.base_url)

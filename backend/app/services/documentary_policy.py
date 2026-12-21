@@ -54,7 +54,7 @@ def clinical_projection(extraction):
             if key in type(result.professional).model_fields and getattr(result.professional, key) is None:
                 setattr(result.professional, key, field)
         for prefix, names, model, target in (
-            ("medication_", {"name", "dose", "frequency", "route", "duration", "concentration"}, MedicationData, result.medications),
+            ("medication_", {"name", "dose", "frequency", "route", "duration", "concentration", "quantity"}, MedicationData, result.medications),
             ("test_", {"name", "result"}, LaboratoryData, result.tests),
             ("procedure_", {"indication"}, ProcedureData, result.procedures),
         ):

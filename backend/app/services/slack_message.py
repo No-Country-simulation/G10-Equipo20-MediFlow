@@ -37,22 +37,29 @@ def review_reasons(issues):
     return reasons
 
 
-def notification_payload(document, result, settings, *, event, destination_name):
+def notification_payload(document, result, settings, *, event, destination_name, urgent_channel=False):
+    urgent_channel = urgent_channel or event in ('URGENT', 'CRITICAL')
     priority = result.priority if result else None
-    level = PRIORITIES.get(priority.level, 'Pendiente') if priority else 'Pendiente'
+    level = 'Pendiente de confirmar' if priority and priority.ambiguous else PRIORITIES.get(priority.level, 'Pendiente') if priority else 'Pendiente'
     classification = result.classification if result else None
     kind = LABELS.get(classification.document_type, classification.document_type) if classification else 'Pendiente de clasificación'
     if event == 'REVIEW':
         title, action, status = '🟠 MediFlow · Revisión humana', 'Hay un documento que requiere revisión.', 'Pendiente de revisión humana'
     elif event == 'DELIVERED':
         title, action, status = '📥 MediFlow · Documento entregado', 'Hay un nuevo documento disponible en la bandeja.', 'Entregado a bandeja local'
+        if urgent_channel:
+            title, action = '🚨 URGENCIAS · Documento entregado', 'Nuevo documento disponible en la bandeja de Urgencias.'
     else:
-        title = '🚨 MediFlow · Prioridad ' + level.lower()
+        title = '🚨 ALERTA ' + level.upper() + ' · MediFlow'
         action, status = 'El documento declara prioridad ' + level.lower() + '. Verifica el original.', 'Alerta de prioridad · procesamiento en curso'
+        if priority and priority.source == 'HUMAN_REVIEW':
+            action, status = 'Prioridad ' + level.lower() + ' confirmada en revisión humana.', 'Revisión resuelta · documento entregado'
     filename = document.original_filename
     summary = (f'<!channel> {title}\nArchivo: {escape_slack(filename)}\n'
                f'Bandeja: {escape_slack(destination_name)} · Prioridad: {level}\n'
                f'Estado: {status}\nDocumento: {document.document_id}')
+    if priority and priority.source == 'HUMAN_REVIEW':
+        summary += '\nPrioridad confirmada en revisión humana.'
     blocks = [
         {'type': 'header', 'text': {'type': 'plain_text', 'text': title, 'emoji': True}},
         {'type': 'section', 'text': {'type': 'mrkdwn', 'text': '<!channel> ' + action, 'verbatim': True}},
@@ -80,4 +87,10 @@ def notification_payload(document, result, settings, *, event, destination_name)
             'text': {'type': 'plain_text', 'text': 'Abrir documento en MediFlow'},
             'url': url, 'action_id': 'open_document', 'style': 'primary'}]})
         summary += '\n' + url
-    return {'text': summary, 'blocks': blocks, 'unfurl_links': False, 'unfurl_media': False}
+    payload = {'text': summary, 'blocks': blocks, 'unfurl_links': False, 'unfurl_media': False}
+    if urgent_channel:
+        # Slack supports the colored border on attachments, including Block Kit.
+        # Only urgency-channel notices receive this treatment.
+        payload['blocks'] = blocks[:2]
+        payload['attachments'] = [{'color': '#D92D20', 'blocks': blocks[2:]}]
+    return payload

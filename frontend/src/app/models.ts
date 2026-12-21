@@ -83,6 +83,12 @@ export interface ExtractedField {
   original_value?: string | null;
   value_adjustment?: 'TERMINAL_PUNCTUATION' | null;
 }
+export interface ValidationIssue {
+  code: string; category: 'MISSING' | 'INCONSISTENCY' | 'WARNING'; field: string | null;
+  evidence: Evidence | null; index?: number | null; entity_id?: string | null; entity_label?: string | null;
+  title?: string | null; message?: string | null; suggestion?: string | null; value?: string | null;
+  suggested_value?: string | null; suggested_field?: string | null; can_use_quote?: boolean;
+}
 export interface DocumentCatalog {
   types: { code: string; name: string; fields: string[]; required_groups: string[][] }[];
   specialties: { code: string; name: string }[];
@@ -110,14 +116,15 @@ export interface Result {
     valid: boolean;
     requires_human_review: boolean;
     issues: string[];
-    details?: {code: string; category: string; field: string | null; evidence: Evidence | null}[];
+    details?: ValidationIssue[];
     field_checks?: {index: number | null; name: string; status: string; issues: string[]}[];
   } | null;
   priority?: {
     level: "ROUTINE" | "URGENT" | "CRITICAL";
-    source: "DEFAULT" | "EXPLICIT";
+    source: "DEFAULT" | "EXPLICIT" | "HUMAN_REVIEW";
     evidence: Evidence | null;
     ambiguous: boolean;
+    human_decision?: {level: string; justification: string; actor_id: string; reviewed_at: string} | null;
   } | null;
   quality?: {
     score: number;
@@ -159,6 +166,7 @@ export interface ReviewAudit {
   notes: string;
   reviewed_at: string;
   previous_result: Result;
+  priority_resolution?: {level: string; justification: string; actor_id: string; reviewed_at: string} | null;
 }
 export const STATUSES = [
   "RECIBIDO",
@@ -174,12 +182,12 @@ export const STATUSES = [
   "FALLO_TECNICO",
 ];
 export function label(value: string, fields?: ExtractedField[]): string {
-  const fieldIssue = /^FIELD_(\d+)_(VALUE_NOT_SUPPORTED|EVIDENCE_NOT_FOUND|UNIT_NOT_SUPPORTED)$/.exec(value);
+  const fieldIssue = /^FIELD_(\d+)_(VALUE_NOT_SUPPORTED|EVIDENCE_NOT_FOUND|UNIT_NOT_SUPPORTED|QUANTITY_AS_DURATION)$/.exec(value);
   if (fieldIssue) {
     const index = Number(fieldIssue[1]), field = fields?.[index];
     const location = field?.evidence.page == null ? 'texto' : `pág. ${field.evidence.page}`;
     const title = field ? `${label(field.name)} (dato #${index + 1}, ${location})` : `Dato #${index + 1}`;
-    return title + ': ' + ({VALUE_NOT_SUPPORTED:'el valor no aparece literalmente en la cita', EVIDENCE_NOT_FOUND:'la cita no se encontró en el texto de la página', UNIT_NOT_SUPPORTED:'la unidad no aparece en la cita'} as Record<string,string>)[fieldIssue[2]];
+    return title + ': ' + ({VALUE_NOT_SUPPORTED:'el valor no aparece literalmente en la cita', EVIDENCE_NOT_FOUND:'la cita no se encontró en el texto de la página', UNIT_NOT_SUPPORTED:'la unidad no aparece en la cita', QUANTITY_AS_DURATION:'una cantidad a entregar se guardó como duración'} as Record<string,string>)[fieldIssue[2]];
   }
   if (catalogLabels[value]) return catalogLabels[value];
   if (value.startsWith("MISSING_REQUIRED_FIELD:"))
@@ -188,6 +196,8 @@ export function label(value: string, fields?: ExtractedField[]): string {
     (
       {
         UNASSESSED: "Sin evaluar",
+        AMBIGUOUS: "Pendiente de confirmar",
+        REVIEW_PRIORITY_CONFIRMATION_REQUIRED: "Selecciona y justifica la prioridad antes de resolver el documento.",
         LOGIN_RATE_LIMITED: "Demasiados intentos fallidos. Espera unos minutos antes de volver a iniciar sesión.",
         GENERAL_MEDICINE: "Medicina general",
         RADIOLOGY: "Radiología",
@@ -203,6 +213,7 @@ export function label(value: string, fields?: ExtractedField[]): string {
         medication_frequency: "Frecuencia",
         medication_route: "Vía de administración",
         medication_duration: "Duración",
+        medication_quantity: "Cantidad a entregar",
         medication_concentration: "Concentración",
         requested_procedure: "Procedimiento solicitado",
         procedure_indication: "Indicación del procedimiento",
@@ -269,7 +280,13 @@ export function label(value: string, fields?: ExtractedField[]): string {
         POLICY_VERSION_CONFLICT: "La configuración cambió. Recarga antes de guardar.",
         SLACK_NOT_CONFIGURED: "Webhook de Slack no configurado",
         SLACK_PRIORITY_NOT_ASSESSED: "Aún no se ha evaluado la prioridad para Slack.",
-        SLACK_ROUTINE_NOT_NOTIFIED: "Sin aviso a Slack: el documento tiene prioridad de rutina.",
+        SLACK_ROUTINE_NOT_NOTIFIED: "Sin alerta de urgencia: el documento tiene prioridad de rutina.",
+        SLACK_DELIVERY_SENT: "Slack: aviso enviado.",
+        SLACK_DELIVERY_PENDING: "Slack: envío pendiente.",
+        SLACK_DELIVERY_PARTIAL: "Slack: aviso enviado; hay otros envíos sin completar.",
+        SLACK_DELIVERY_UNKNOWN: "Slack: recepción sin confirmar.",
+        SLACK_DELIVERY_FAILED: "Slack: no se pudo enviar el aviso.",
+        SLACK_DELIVERY_NOT_SCHEDULED: "Slack: aún no hay un envío registrado.",
         SLACK_PRIORITY_NOT_CONFIRMED: "Sin aviso a Slack: la prioridad no tiene evidencia comprobable.",
         SLACK_PRIORITY_CONFIRMED: "El documento cumple los criterios para un aviso a Slack. El estado de envío se muestra abajo.",
         SLACK_INVALID_WEBHOOK: "Comprueba la dirección del webhook de Slack",
@@ -336,9 +353,9 @@ export function label(value: string, fields?: ExtractedField[]): string {
   );
 }
 
-export interface ClinicalEntity {entity_id: string | null; name?: ExtractedField | null; dose?: ExtractedField | null; frequency?: ExtractedField | null; route?: ExtractedField | null; duration?: ExtractedField | null; concentration?: ExtractedField | null; result?: ExtractedField | null; reference_range?: ExtractedField | null; indication?: ExtractedField | null;}
+export interface ClinicalEntity {entity_id: string | null; name?: ExtractedField | null; dose?: ExtractedField | null; frequency?: ExtractedField | null; route?: ExtractedField | null; duration?: ExtractedField | null; concentration?: ExtractedField | null; quantity?: ExtractedField | null; result?: ExtractedField | null; reference_range?: ExtractedField | null; indication?: ExtractedField | null;}
 export interface ProcessingJob {id: string; document_id: string; status: string; active_node: string | null; completed_nodes: string[]; provider_calls: Record<string,number>; attempt: number; error_code: string | null; updated_at: string;}
 export interface DocumentaryPolicy {document_type: string; version: number; required_groups: string[][]; weights: Record<string,number>; threshold: number;}
 export interface Backup {id: number; status: string; attempts: number; error_code: string | null;}
 export interface SlackNotification {destination_code?: string | null; id: number; level: string; status: 'PENDING' | 'SENT' | 'FAILED' | 'UNKNOWN'; attempts: number; sent_at: string | null; error_code: string | null; will_retry: boolean;}
-export interface SlackStatus {eligible: boolean; reason: string; critical_configured: boolean; urgent_configured: boolean; urgent_uses_main_webhook: boolean;}
+export interface SlackStatus {eligible: boolean; reason: string; priority_reason: string; delivery_status: string; sent_count: number; total_count: number; critical_configured: boolean; urgent_configured: boolean; urgent_uses_main_webhook: boolean;}

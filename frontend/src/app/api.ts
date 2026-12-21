@@ -4,6 +4,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     public detail: unknown,
+    public validation?: Result['validation'],
   ) {
     super(
       typeof detail === "string"
@@ -45,6 +46,7 @@ export class Api {
       throw new ApiError(
         response.status,
         data?.detail ?? "Servicio no disponible. Intenta de nuevo.",
+        data?.validation,
       );
     return data as T;
   }

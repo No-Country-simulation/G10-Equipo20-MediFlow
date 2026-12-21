@@ -107,7 +107,7 @@ def build_processing_graph(provider: DocumentProvider, settings: Settings, sessi
         from app.services.processing_validation import describe_validation
         validation = state["validation"].model_copy(deep=True)
         patient = assess_patient(state.get("extraction"), state.get("country", "EC"), validation, session)
-        return {"patient": patient, "validation": describe_validation(validation, state.get("extraction"))}
+        return {"patient": patient, "validation": describe_validation(validation, state.get("extraction"), state['content'])}
 
     builder = StateGraph(ProcessingState)
     def add_node(name, function):

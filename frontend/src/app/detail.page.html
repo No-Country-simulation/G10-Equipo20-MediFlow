@@ -44,10 +44,12 @@
       }
     </div>
   </div>
-  <div class="document-context">
-    <span class="patient-notice">@if (patientId(); as patientId) { Paciente: <a [routerLink]="['/patients', patientId]">Ficha #{{ patientId }}</a> }
-    @else { {{ patientMessage() }} }</span>
-    @if (result()?.routing; as routing) { <span>Destino: <a [routerLink]="['/destinations', routing.destination, 'documents']">{{ label(routing.destination) }}</a></span> }
+  <div class="document-context detail-context">
+    <div class="context-patient"><span class="context-label">Paciente</span>
+      @if (patientId(); as patientId) { <a class="patient-name" [routerLink]="['/patients', patientId]">{{ patientName() }}</a> }
+      @else { <span>{{ patientMessage() }}</span> }
+    </div>
+    @if (result()?.routing; as routing) { <div class="delivery-destination"><span class="context-label">{{ d.status === 'ENTREGADO' ? 'Entregado a' : 'Destino asignado' }}</span><a [routerLink]="['/destinations', routing.destination, 'documents']">{{ label(routing.destination) }} <span aria-hidden="true">↗</span></a></div> }
   </div>
   @if (job(); as j) {
     <section class="panel processing-progress" aria-live="polite">
@@ -59,17 +61,12 @@
     </section>
   }
   @if (backups().length) { <div class="document-context"><span>Respaldo JSON en R2: {{ backups()[0].status === 'SYNCED' ? 'Guardado' : backups()[0].status === 'PENDING' ? 'Pendiente' : 'Reintento pendiente' }}</span>@if (backups()[0].status === 'FAILED' && api.can('DOCUMENTS_PROCESS')) { <button class="secondary" (click)="retryBackup()">Reintentar respaldo</button> }</div> }
-  @if (notifications().length || slackStatus()) { <section class="panel" aria-live="polite"><h3>Notificaciones a Slack</h3>
-    @if (slackStatus(); as slack) {
-      <p>{{ label(slack.reason) }}</p>
-      <small>Canal crítico: {{ slack.critical_configured ? 'configurado' : 'sin configurar' }} · Canal urgente: {{ slack.urgent_configured ? (slack.urgent_uses_main_webhook ? 'usa el canal principal' : 'configurado') : 'sin configurar' }}.</small>
-      <p class="muted">Las alertas de prioridad usan los canales globales. Cada bandeja con Slack configurado recibe un aviso al entregarse un documento o ingresar a revisión humana.</p>
+  @if (doc()) { <div class="slack-notice" role="status" [attr.data-status]="slackStatus()?.delivery_status || 'UNAVAILABLE'">
+    <span class="slack-status-dot" aria-hidden="true"></span><span>{{ slackMessage() }}</span>
+    @for (n of notifications(); track n.id) {
+      @if ((n.status === 'FAILED' || n.status === 'UNKNOWN') && api.can('DOCUMENTS_PROCESS')) { <button class="text-link" [attr.title]="n.error_code ? label(n.error_code) : null" (click)="retryNotification(n)">Reintentar {{ n.destination_code ? label(n.destination_code) : 'alerta' }}</button> }
     }
-    @for (n of notifications(); track n.id) { <div class="document-context"><span>{{ n.destination_code ? (n.level === 'REVIEW' ? 'Revisión en ' : 'Entrega a ') + n.destination_code : label(n.level) }} · {{ n.status === 'SENT' ? 'Enviado a Slack' : n.status === 'PENDING' ? 'Pendiente de envío' : n.status === 'UNKNOWN' ? 'Entrega sin confirmar' : n.will_retry ? 'Reintento programado' : 'No enviado' }} · Envíos intentados: {{ n.attempts }}</span>
-      @if (n.error_code) { <small>{{ label(n.error_code) }}</small> }
-      @if ((n.status === 'FAILED' || n.status === 'UNKNOWN') && api.can('DOCUMENTS_PROCESS')) { <button class="secondary" (click)="retryNotification(n)">Reintentar aviso</button> }
-    </div> }
-  </section> }
+  </div> }
   @if (d.rejection_reason) {
     <p class="error">
       {{ d.rejection_reason }}.
@@ -157,13 +154,20 @@
             </div>
           }
           @if (r.priority; as priority) {
-            <div class="triage-summary" [attr.data-priority]="priority.level">
-              <strong>Prioridad: {{ label(priority.level) }}</strong>
+            <div class="triage-summary" [attr.data-priority]="priority.ambiguous ? 'AMBIGUOUS' : priority.level">
+              <strong>Prioridad: {{ priority.ambiguous ? 'Pendiente de confirmar' : label(priority.level) }}</strong>
+              @if (priority.ambiguous) {
+                <small>La prioridad necesita una decisión humana. Abre «Revisar y resolver», selecciona la prioridad confirmada y justifica tu decisión.</small>
+              } @else if (priority.source === 'HUMAN_REVIEW') {
+                <small>Confirmada en revisión humana.</small>
+                @if (priority.human_decision; as decision) { <small>{{ decision.justification }}</small><small>Responsable: {{ decision.actor_id }} · {{ decision.reviewed_at | date:'dd/MM/yyyy, HH:mm':'-0500' }}</small> }
+              } @else {
               <small>{{
                 priority.source === "EXPLICIT"
                   ? "Declarada en el documento"
                   : "Sin prioridad explícita; valor administrativo inicial"
               }}</small>
+              }
               @if (priority.evidence) {
                 <small>{{ priority.evidence.page === null ? 'Texto · posición ' + priority.evidence.start : 'Pág. ' + priority.evidence.page }} · «{{ priority.evidence.quote }}»</small>
               }
@@ -188,25 +192,18 @@
           @if (r.local_alert; as alert) {
             <div class="notice" role="status">
               <strong>Alerta local: {{ label(alert.level) }}</strong>
-              <p>Señal {{ label(alert.level) }}. Verifica el original. Consulta el estado real del aviso en «Notificaciones a Slack».</p>
+              <p>Señal {{ label(alert.level) }}. Verifica el original. El estado del envío a Slack aparece junto a los datos del documento.</p>
             </div>
           }
           @if (r.error_code) {
             <p class="error">{{ label(r.error_code) }}</p>
           }
-          @if (r.validation?.issues?.length) {
-            <div class="notice">
-              <strong>Necesita revisión</strong>
-              <ul>
-                @for (issue of r.validation!.issues; track $index) {
-                  <li>@if (issueAnchor(issue); as anchor) { <a [routerLink]="[]" [fragment]="anchor" (click)="scrollToField(anchor)">{{ label(issue, r.extraction?.fields) }}</a> }
-                    @else { {{ label(issue, r.extraction?.fields) }} }</li>
-                }
-              </ul>
-            </div>
+          @if (validationIssues().length) {
+            <div class="validation-summary"><strong>Qué necesita revisión</strong><p>La calidad global no sustituye la validación de cada dato. Compara el valor con su cita y corrige las incidencias antes de entregar.</p></div>
+            <app-validation-issues [issues]="validationIssues()" [editable]="d.status === 'EN_REVISION_HUMANA' && api.can('DOCUMENTS_REVIEW')" (edit)="editField($event)" />
           }
-          @if (r.routing?.reason) { <p class="muted">Asignación: {{ r.routing!.reason }} @if (r.routing!.matched_rule_id) { Regla #{{ r.routing!.matched_rule_id }}. }</p> }
-          @if (r.validation?.details?.length) { <details><summary>Comprobaciones y advertencias</summary><ul>@for (issue of r.validation!.details; track $index) { <li>{{ issue.category === 'WARNING' ? 'Advertencia' : issue.category === 'MISSING' ? 'Faltante' : 'Inconsistencia' }} · {{ issue.field ? label(issue.field) + ': ' : '' }}{{ label(issue.code) }}</li> }</ul></details> }
+          @if (r.routing?.reason) { <p class="routing-assignment"><strong>Asignación:</strong> {{ r.routing!.reason }} @if (r.routing!.matched_rule_id) { Regla #{{ r.routing!.matched_rule_id }}. }</p> }
+          @if (r.validation?.details?.length) { <details><summary>Comprobaciones y advertencias</summary><ul>@for (issue of r.validation!.details; track $index) { <li>{{ issue.category === 'WARNING' ? 'Advertencia' : issue.category === 'MISSING' ? 'Faltante' : 'Inconsistencia' }} · {{ issue.field ? label(issue.field) + ': ' : '' }}{{ issue.title || label(issue.code) }}</li> }</ul></details> }
           @if (r.clinical_data; as c) {
             @if (c.medications.length) { <h3>Medicamentos documentados</h3><div class="table-scroll"><table><thead><tr><th>Medicamento</th><th>Dosis</th><th>Frecuencia / vía</th></tr></thead><tbody>@for (m of c.medications; track $index) { <tr><td>{{ m.name?.value || 'No consta' }}<small>{{ m.name?.evidence?.quote }}</small></td><td>{{ m.dose?.value || 'No consta' }} {{ m.dose?.unit }}</td><td>{{ m.frequency?.value || 'No consta' }} · {{ m.route?.value || 'No consta' }}</td></tr> }</tbody></table></div> }
             @if (c.tests.length) { <h3>Resultados de laboratorio</h3><div class="table-scroll"><table><thead><tr><th>Prueba</th><th>Resultado / unidad</th><th>Referencia</th></tr></thead><tbody>@for (t of c.tests; track $index) { <tr><td>{{ t.name?.value || 'No consta' }}</td><td>{{ t.result?.value || 'No consta' }} {{ t.result?.unit }}</td><td>{{ t.reference_range?.value || 'No consta' }}</td></tr> }</tbody></table></div> }
@@ -215,13 +212,15 @@
             <h3>Datos extraídos</h3>
             <dl class="extracted-fields">
               @for (field of r.extraction!.fields; track $index) {
-                <div [id]="'dato-' + ($index + 1)">
+                <div [id]="'dato-' + ($index + 1)" [class.extracted-field-error]="issuesForField($index).length">
                   <dt>Dato #{{ $index + 1 }} · {{ label(field.name) }}</dt>
                   <dd>
                     {{ field.value }} {{ field.unit
                     }}<small>{{ label(r.validation?.field_checks?.[$index]?.status || '') }}</small><small>{{ field.evidence.page === null ? 'Texto · posición ' + field.evidence.start : 'Pág. ' + field.evidence.page }} · «{{ field.evidence.quote }}»</small>
                     @if (field.evidence.match_strategy) { <small>Cita reajustada al original. La propuesta del modelo se conserva en JSON.</small> }
                     @if (field.value_adjustment) { <small>Punto final ajustado al texto original; valor propuesto conservado en JSON.</small> }
+                    @for (issue of issuesForField($index); track issue.code) { <p class="field-issue-message">{{ issue.title || label(issue.code) }}</p> }
+                    @if (issuesForField($index).length && d.status === 'EN_REVISION_HUMANA' && api.can('DOCUMENTS_REVIEW')) { <button class="secondary" type="button" (click)="editField($index)">Corregir este dato</button> }
                   </dd>
                 </div>
               }
@@ -293,6 +292,7 @@
                 }}
               </summary>
               <p>{{ review.notes }}</p>
+              @if (review.priority_resolution; as decision) { <p><strong>Prioridad confirmada:</strong> {{ label(decision.level) }} · {{ decision.justification }}</p> }
               <p>
                 {{
                   review.action === "APPROVE"

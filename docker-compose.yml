@@ -1,5 +1,6 @@
 services:
   api:
+    restart: unless-stopped
     build:
       context: ./backend
       target: runtime
@@ -60,6 +61,7 @@ services:
         condition: service_healthy
 
   frontend:
+    restart: unless-stopped
     build: ./frontend
     profiles: ["ui"]
     ports:
@@ -74,6 +76,7 @@ services:
       retries: 3
 
   db:
+    restart: unless-stopped
     image: postgres:17-bookworm
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-mediflow}

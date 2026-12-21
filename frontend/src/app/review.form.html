@@ -11,10 +11,14 @@
   </p>
   <form (ngSubmit)="submit()">
     <fieldset [disabled]="busy()">
+      @if (reviewIssues().length && action !== 'REJECT') {
+        <p class="review-validation-help">Incidencias de la última comprobación. Usa «Corregir dato» para ir al campo indicado. Tus cambios se validarán al guardar.</p>
+        <app-validation-issues [issues]="reviewIssues()" [editable]="true" (edit)="editField($event)" />
+      }
       <label
         >Acción<select name="action" [(ngModel)]="action">
-          <option value="APPROVE">Aprobar la lectura y los datos actuales</option>
-          <option value="CORRECT">Corregir contenido o campos</option>
+          <option value="APPROVE">Aprobar datos y confirmar prioridad</option>
+          <option value="CORRECT">Corregir lectura, campos o prioridad</option>
           <option value="REJECT">Rechazar con motivo</option>
         </select></label
       >
@@ -23,6 +27,26 @@
           El rechazo es definitivo. Escribe el motivo en las notas. El original y el historial se
           conservan.
         </p>
+      }
+      @if (action !== 'REJECT') {
+        <div class="priority-resolution">
+          <h3>{{ requiresPriority ? 'Resolver prioridad pendiente' : 'Confirmar o cambiar prioridad' }}</h3>
+          @if (requiresPriority) {
+            <p>El documento no tiene una prioridad confirmada. Para entregarlo, selecciona una prioridad y explica la aclaración o verificación realizada en las notas.</p>
+          } @else {
+            <p>Puedes conservar la prioridad detectada o registrar una decisión de revisión.</p>
+          }
+          <label>Prioridad confirmada
+            <select name="priorityResolution" [(ngModel)]="priorityLevel" [required]="requiresPriority">
+              <option value="">{{ requiresPriority ? 'Selecciona una prioridad' : 'Conservar prioridad detectada' }}</option>
+              <option value="ROUTINE">Rutina</option>
+              <option value="URGENT">Urgente</option>
+              <option value="CRITICAL">Crítica</option>
+            </select>
+          </label>
+          <p class="priority-destination">Destino al confirmar: {{ !priorityLevel ? 'pendiente de selección' : priorityLevel === 'ROUTINE' ? 'bandeja definida por el tipo de documento y la especialidad' : 'Urgencias Médicas' }}.</p>
+          <p class="muted">La decisión se registra con tu usuario, fecha y justificación. La prioridad del original y la decisión humana quedan diferenciadas en el historial.</p>
+        </div>
       }
       @if (action === "CORRECT") {
         <div class="correction">
@@ -82,12 +106,22 @@
             </p>
           }
           @for (field of fields; track $index; let i = $index) {
-            <div class="field-editor">
-              <label>Grupo de medicamento / prueba<input [name]="'entity-' + i" [(ngModel)]="field.entity_id" placeholder="medication-1 o test-1 (opcional)" /></label>
+            <div class="field-editor" [id]="'editar-dato-' + (i + 1)" [class.field-needs-review]="fieldIssue(i)">
+              <h4>Dato #{{ i + 1 }} · {{ label(field.name) }} @if (fieldEntity(i)) { · {{ fieldEntity(i) }} }</h4>
+              @if (fieldIssue(i); as issue) {
+                <p class="field-issue-message">{{ issue.title || label(issue.code) }}</p>
+                @if (issue.suggestion) { <p>{{ issue.suggestion }}</p> }
+                @if (issue.can_use_quote) {
+                  <blockquote class="verified-quote">{{ issue.evidence?.quote }}</blockquote>
+                  <button class="secondary" type="button" (click)="useVerifiedQuote(i)" [disabled]="field.value === issue.suggested_value">Usar cita literal del original</button>
+                  @if (field.value === issue.suggested_value) { <small>Valor preparado con la cita completa. Se comprobará al guardar.</small> }
+                }
+                @if (issue.suggested_field === 'medication_quantity') { <button class="secondary" type="button" (click)="reclassifyQuantity(i)" [disabled]="field.name === 'medication_quantity'">Cambiar a cantidad a entregar</button> }
+              }
               <div class="field-row">
-                <label>Nombre<input list="suggested-fields" [name]="'name' + i" [(ngModel)]="field.name" required /></label
+                <label>Tipo de dato<select [name]="'name' + i" [attr.name]="'name' + i" [(ngModel)]="field.name" required>@for (option of fieldOptions(field.name); track option) { <option [value]="option">{{ label(option) }}</option> }</select></label
                 ><label
-                  >Valor<input [name]="'value' + i" [(ngModel)]="field.value" required
+                  >Valor<input [name]="'value' + i" [attr.name]="'value' + i" [(ngModel)]="field.value" required
                 /></label>
               </div>
               <div class="field-row">
@@ -110,18 +144,19 @@
               ><button class="text-button" type="button" (click)="fields.splice(i, 1)">
                 Quitar campo
               </button>
+              <details class="field-technical"><summary>Más opciones del grupo</summary><label>Grupo de medicamento / prueba<input [name]="'entity-' + i" [(ngModel)]="field.entity_id" placeholder="medication-1 o test-1 (opcional)" /></label><label>Identificador de campo personalizado<input [name]="'custom-name-' + i" [(ngModel)]="field.name" /></label></details>
             </div>
           }
           <button type="button" class="secondary" (click)="addField()">+ Añadir campo</button>
         </div>
       }
       <label
-        >Notas de revisión<textarea
+        >{{ priorityLevel && action !== 'REJECT' ? 'Justificación de la prioridad y notas de revisión' : 'Notas de revisión' }}<textarea
           name="notes"
           [(ngModel)]="notes"
           required
           maxlength="2000"
-          placeholder="Describe lo que verificaste o corregiste"
+          [placeholder]="priorityLevel && action !== 'REJECT' ? 'Explica cómo confirmaste la prioridad (mínimo 10 caracteres)' : 'Describe lo que verificaste o corregiste'"
         ></textarea></label
       ><label class="checkbox"
         ><input type="checkbox" name="confirmed" [(ngModel)]="confirmed" required /><span
@@ -132,7 +167,7 @@
       @if (error()) {
         <p class="error" role="alert">{{ error() }}</p>
       }
-      <button class="primary" type="submit" [disabled]="!confirmed || !notes.trim() || busy()">
+      <button class="primary" type="submit" [disabled]="!canSubmit">
         {{
           busy()
             ? "Guardando revisión…"

@@ -72,6 +72,60 @@ estado, visibilidad en la bandeja, avisos SENT y originales/respaldo en R2.
 Los ID se guardan en el reporte y se reutilizan al repetir el comando.
 Para nuevas cargas intencionales se debe indicar un archivo de reporte nuevo.
 
+Escenarios de prioridad (rutina, urgencia y ambigüedad):
+- generate_priority_scenarios.py genera en fixtures/escenarios/ dos órdenes
+  completas, con datos sintéticos. Una declara Prioridad: Urgente y otra
+  Prioridad: Pendiente de confirmación. La segunda debe llegar a revisión
+  por PRIORITY_AMBIGUOUS, sin depender de campos clínicos faltantes.
+- run_colombia_acceptance.py admite --base-url https://IP_PUBLICA para probar
+  el acceso público y --manifest /ruta/manifest.json para otros documentos.
+- El manifiesto es una lista de objetos con filename, destination, status,
+  kind, identity, ocr (opcional), ambiguous (opcional) y required_issues
+  (opcional). Conservar identidades y documentos del entorno en rutas privadas.
+- La lectura digital acepta una o varias páginas; comprueba que todas tengan
+  embedded_text y que no se hayan consumido llamadas OCR.
+- Se mantienen las comprobaciones de evidencia, identidad, prioridad,
+  enrutamiento, bandejas, originales y respaldos de R2 y avisos Slack.
+
+Resolución humana de prioridad:
+- La interfaz, las listas, los filtros y los indicadores presentan AMBIGUOUS
+  como "Pendiente de confirmar"; no lo suman a rutina aunque el valor interno
+  inicial de la extracción sea ROUTINE.
+- La revisión admite priority_resolution con level (ROUTINE/URGENT/CRITICAL)
+  y justification (al menos 10 caracteres, sin espacios de relleno).
+- APPROVE puede confirmar prioridad sin cambiar lectura ni campos. CORRECT
+  puede cambiar solo la prioridad o acompañarla de correcciones de datos.
+- Un caso con prioridad ambigua exige selección explícita; las demás
+  incidencias de campos/evidencia deben resolverse igualmente antes de entregar.
+- Se conserva el original y la transcripción. La prioridad pasa a tener origen
+  HUMAN_REVIEW, con usuario autenticado, fecha y justificación. La auditoría
+  conserva el resultado anterior y la decisión de prioridad por separado.
+- Rutina sigue las reglas por tipo/especialidad; urgente o crítica van a
+  Urgencias. Las notificaciones distinguen una decisión humana del texto fuente.
+- test_human_priority.py cubre las tres decisiones, aprobación/corrección,
+  permisos, motivos inválidos, intento de falsear revisor, incidencias pendientes,
+  auditoría, filtros y notificaciones. verify_human_priority_ui.py verifica la
+  selección obligatoria y una resolución real sobre una copia sintética.
+
+Errores de extracción y asistencia de corrección:
+- La validación sigue exigiendo un valor literal y contiguo; no acepta resúmenes
+  ni concatena fragmentos para aprobar instrucciones de medicamentos.
+- ValidationIssue incorpora dato, grupo, valor, evidencia, explicación y acción
+  sugerida. Los resultados antiguos reciben esta ayuda al consultarlos, sin
+  alterar el resultado almacenado ni su historial.
+- Para campos narrativos y frecuencia se ofrece una copia literal de la cita
+  solo cuando esa cita se verifica en el contenido. Requiere acción del revisor.
+- La cantidad a entregar tiene campo medication_quantity y proyección propia;
+  una cantidad explícitamente etiquetada no se acepta como tiempo de tratamiento.
+- Los fallos de revisión conservan detail para compatibilidad y devuelven
+  validation con los errores actualizados. El formulario conserva las ediciones.
+- test_validation_guidance.py cubre resúmenes, condiciones completas, unidades,
+  cantidades/duraciones, citas no verificadas, compatibilidad de resultados
+  antiguos, errores estructurados y corrección auditada sin cambiar el original.
+- verify_medication_correction_ui.py prueba una copia controlada en Chromium:
+  localiza el dato, copia su cita, muestra los errores que quedan, reclasifica
+  cantidad y entrega el documento. No usar sobre un caso pendiente del usuario.
+
 Diseño de los avisos Slack:
 - Block Kit con título, archivo original, bandeja, estado, prioridad, país,
   tipo documental, ID, hora UTC y botón para abrir el documento.

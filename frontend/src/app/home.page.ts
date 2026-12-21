@@ -16,7 +16,7 @@ import { DocumentSummary, STATUSES, label } from "./models";
         <a class="metric-card" routerLink="/documents"><span>Documentos recibidos</span><strong>{{ s.total }}</strong><small>En {{ countryName() }}</small></a>
         <a class="metric-card" routerLink="/review"><span>Revisión humana</span><strong>{{ s.pending_review }}</strong><small>Casos pendientes de resolver</small></a>
         <a class="metric-card" routerLink="/inboxes"><span>Entregados localmente</span><strong>{{ s.delivered_local }}</strong><small>Disponibles en sus bandejas</small></a>
-        <div class="metric-card"><span>Prioridad explícita alta</span><strong>{{ (s.by_priority['URGENT'] || 0) + (s.by_priority['CRITICAL'] || 0) }}</strong><small>Declarada urgente o crítica</small></div>
+        <div class="metric-card"><span>Prioridad alta confirmada</span><strong>{{ (s.by_priority['URGENT'] || 0) + (s.by_priority['CRITICAL'] || 0) }}</strong><small>Declarada o confirmada en revisión</small></div>
       </div>
       <div class="overview-grid">
         <section class="panel"><div class="panel-heading"><h2>Flujo documental</h2><span class="section-number">ESTADO ACTUAL</span></div>
@@ -29,7 +29,7 @@ import { DocumentSummary, STATUSES, label } from "./models";
         <section class="panel"><div class="panel-heading"><h2>Prioridad documental</h2></div>
           <div class="priority-list">@for (level of priorities; track level) {
             <div><span class="badge" [attr.data-priority]="level">{{ label(level) }}</span><strong>{{ s.by_priority[level] || 0 }}</strong></div>
-          }</div><p class="panel-note">Prioridad basada en texto explícito. Los documentos sin análisis figuran como «Sin evaluar».</p>
+          }</div><p class="panel-note">Prioridad documental o confirmada por revisión humana. Los documentos sin análisis figuran como «Sin evaluar».</p>
           <a class="workflow-link" routerLink="/review"><strong>Abrir revisión humana →</strong><small>Contrasta la extracción con el original y conserva la auditoría.</small></a>
         </section>
       </div>
@@ -41,7 +41,7 @@ export class HomePage {
   api = inject(Api);
   summary = signal<DocumentSummary | null>(null);
   loading = signal(false); error = signal("");
-  statuses = STATUSES; priorities = ["ROUTINE", "URGENT", "CRITICAL", "UNASSESSED"]; label = label;
+  statuses = STATUSES; priorities = ["ROUTINE", "URGENT", "CRITICAL", "AMBIGUOUS", "UNASSESSED"]; label = label;
   private sequence = 0;
   constructor() { effect(() => { this.api.country(); untracked(() => void this.load()); }); }
   countryName() { return this.api.countries().find(item => item.code === this.api.country())?.name || this.api.country(); }

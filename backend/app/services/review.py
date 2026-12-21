@@ -1,8 +1,8 @@
 from datetime import UTC, datetime
-from app.schemas.processing import ProcessingResult, ReviewRequest, ReviewAudit
+from app.schemas.processing import ProcessingResult, ReviewRequest, ReviewAudit, PriorityResult, HumanPriorityDecision
 from app.schemas.lifecycle import DocumentStatus as S
 from app.services.processing import locked_document
-from app.services.processing_validation import validate_processing
+from app.services.processing_validation import validate_processing, describe_validation
 from app.services.lifecycle import transition
 from app.services.routing import route_classification
 from app.services.triage import detect_priority, calculate_quality, local_alert
@@ -23,12 +23,12 @@ def review_document(document_id, request: ReviewRequest, session, settings, *, a
     previous = ProcessingResult.model_validate(document.processing_result)
     result = previous.model_copy(deep=True)
     corrections = {key: getattr(request, key) for key in ('content', 'classification', 'extraction') if getattr(request, key) is not None}
-    if (request.action == 'APPROVE' and corrections) or (request.action == 'CORRECT' and not corrections):
+    if (request.action == 'APPROVE' and corrections) or (request.action == 'CORRECT' and not corrections and request.priority_resolution is None):
         raise DocumentError(422, 'INVALID_REVIEW_ACTION')
     if not request.notes.strip():
         raise DocumentError(422, 'REVIEW_REASON_REQUIRED')
     if request.action == 'REJECT':
-        if corrections:
+        if corrections or request.priority_resolution:
             raise DocumentError(422, 'INVALID_REVIEW_ACTION')
         transition(document, S.RECHAZADO, 'HUMAN_REVIEW_REJECT', actor_id=actor_id)
         result.status, result.routing, result.processed_at = S.RECHAZADO, None, datetime.now(UTC)
@@ -40,6 +40,8 @@ def review_document(document_id, request: ReviewRequest, session, settings, *, a
         schedule_backup(session, document, settings)
         session.commit()
         return result
+    if previous.priority and previous.priority.ambiguous and request.priority_resolution is None:
+        raise DocumentError(422, 'REVIEW_PRIORITY_CONFIRMATION_REQUIRED')
     for key, value in corrections.items():
         setattr(result, key, value.model_copy(deep=True))
     if result.content is None or result.classification is None or result.extraction is None:
@@ -67,6 +69,11 @@ def review_document(document_id, request: ReviewRequest, session, settings, *, a
         policy = load_policy(session, result.classification.document_type, settings.min_document_quality)
     result.validation = validate_processing(result.content, result.classification, result.extraction, policy, document.country)
     result.priority = detect_priority(result.content)
+    if request.priority_resolution:
+        decision = HumanPriorityDecision(**request.priority_resolution.model_dump(), actor_id=actor_id,
+                                         reviewed_at=datetime.now(UTC))
+        result.priority = PriorityResult(level=decision.level, source='HUMAN_REVIEW', ambiguous=False,
+            rule_version='human-priority-v1', reason='PRIORITY_CONFIRMED_BY_REVIEW', human_decision=decision)
     if result.priority.ambiguous:
         result.validation.issues.append('PRIORITY_AMBIGUOUS')
         result.validation.valid = False
@@ -79,10 +86,12 @@ def review_document(document_id, request: ReviewRequest, session, settings, *, a
         result.validation.requires_human_review = True
     result.local_alert = local_alert(result.priority)
     result.patient = assess_patient(result.extraction, document.country, result.validation, session)
+    result.validation = describe_validation(result.validation, result.extraction, result.content)
     if not result.validation.valid:
-        raise DocumentError(422, 'REVIEW_HAS_UNRESOLVED_ISSUES:' + ','.join(result.validation.issues))
+        raise DocumentError(422, 'REVIEW_HAS_UNRESOLVED_ISSUES:' + ','.join(result.validation.issues),
+                            validation=result.validation.model_dump(mode='json'))
     result.routing = route_classification(result.classification, result.priority, session)
-    result.pipeline_version = 'documentary-v11'
+    result.pipeline_version = 'documentary-v12'
     result.clinical_data = clinical_projection(result.extraction)
     transition(document, S.RESUELTO, 'HUMAN_REVIEW_' + request.action, actor_id=actor_id)
     transition(document, S.ENRUTADO, 'LOCAL_DESTINATION_REGISTERED', actor_id=actor_id)
@@ -92,7 +101,8 @@ def review_document(document_id, request: ReviewRequest, session, settings, *, a
     result.status, result.error_code, result.processed_at = S.ENTREGADO, None, datetime.now(UTC)
     document.processing_result = result.model_dump(mode='json')
     audit = ReviewAudit(action=request.action, reviewer=actor_id, actor_id=actor_id, notes=request.notes,
-                        reviewed_at=result.processed_at, previous_result=previous)
+                        reviewed_at=result.processed_at, previous_result=previous,
+                        priority_resolution=result.priority.human_decision)
     document.review_history = [*(document.review_history or []), audit.model_dump(mode='json')]
     schedule_backup(session, document, settings)
     schedule_notification(session, document, result, settings)

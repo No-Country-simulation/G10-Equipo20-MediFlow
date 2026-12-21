@@ -1114,6 +1114,33 @@ a.metric-card:hover { border-color: #5289ad; box-shadow: 0 4px 16px #243c4c09; }
 .badge[data-priority="URGENT"] { color: #8a5a08; background: #fff4dc; }
 .badge[data-priority="CRITICAL"] { color: #a33b3b; background: #fff0ec; }
 .badge[data-priority="ROUTINE"] { color: #315d7a; background: #e7eff5; }
+.badge[data-priority="AMBIGUOUS"], .triage-summary[data-priority="AMBIGUOUS"] { color: #805600; background: #fff4dc; border-color: #e2c986; }
+.priority-resolution { margin: 1rem 0; padding: 1rem; border: 1px solid #e2c986; border-radius: .5rem; background: #fffaf0; line-height: 1.6; }
+.priority-resolution h3 { margin-top: 0; }
+.priority-resolution .priority-destination { color: #243c4c; font-weight: 600; }
+.validation-summary { margin: 1rem 1.5rem .7rem; line-height: 1.6; }
+.validation-summary p { margin: .4rem 0; color: #526b7a; font-size: .9rem; }
+.result-panel > app-validation-issues { display: block; margin: 0 1.5rem 1.2rem; }
+.validation-issues { display: grid; gap: .8rem; }
+.validation-issue { min-width: 0; padding: 1rem; border: 1px solid #e5b7b0; border-left: 4px solid #b74739; border-radius: .5rem; background: #fff9f7; line-height: 1.6; overflow-wrap: anywhere; }
+.validation-issue[data-category="WARNING"] { background: #fffaf0; border-color: #dec992; border-left-color: #a87c1f; }
+.validation-issue p { margin: .5rem 0; }
+.issue-heading { display: flex; align-items: start; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+.issue-heading > span { color: #845044; font-size: .75rem; }
+.issue-location { font-size: .83rem; color: #526b7a; }
+.issue-comparison { display: grid; gap: .65rem; }
+.issue-comparison > div { padding: .65rem .8rem; background: #fff; border: 1px solid #e5d9d4; border-radius: .35rem; }
+.issue-comparison span { font-size: .76rem; font-weight: 650; color: #526b7a; }
+.issue-comparison blockquote, .verified-quote { margin: .35rem 0; padding: 0; white-space: pre-wrap; font-size: .9rem; }
+.issue-suggestion { color: #243c4c; font-size: .9rem; }
+.review-validation-help { line-height: 1.6; color: #526b7a; }
+.field-editor.field-needs-review { border: 2px solid #d5a38d; padding: 1rem; border-radius: .5rem; scroll-margin-top: 1rem; }
+.field-editor h4 { margin: 0 0 .8rem; line-height: 1.5; }
+.field-editor > small { display: block; margin: .5rem 0; color: #24654e; }
+.field-issue-message { color: #943e30; font-weight: 650; font-size: .88rem; }
+.field-technical { margin-top: .7rem; }
+.extracted-fields > div.extracted-field-error { background: #fff9f7; border-left: 3px solid #b74739; padding: 1rem; scroll-margin-top: 1rem; }
+.extracted-fields > div:target { outline: 2px solid #b74739; outline-offset: 3px; }
 .review-reasons { padding-left: 16px; margin: 0; max-width: 340px; font-size: 12px; line-height: 1.7; }
 .case-navigation { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 24px; font-size: 12px; color: #526c7c; }
 .case-navigation > div { display: flex; gap: 8px; }
@@ -1160,6 +1187,25 @@ a.metric-card:hover { border-color: #5289ad; box-shadow: 0 4px 16px #243c4c09; }
 @media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
 .detail-heading .detail-status { font-size: 1rem; padding: .75rem 1.2rem; border-radius: .7rem; font-weight: 750; flex-shrink: 0; }
 .document-context { display: flex; justify-content: space-between; gap: .7rem 1.5rem; flex-wrap: wrap; padding: .85rem 1rem; margin: 0 0 1rem; background: #e9f1f5; border-left: 3px solid #5289ad; border-radius: .5rem; font-size: .9rem; }
+.detail-context { align-items: center; padding: 1.1rem 1.4rem; gap: 1.2rem; }
+.context-patient { display: grid; gap: .4rem; min-width: 0; }
+.context-label { display: block; color: #526b7a; font-size: .78rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
+.patient-name { font-size: 1.05rem; font-weight: 650; overflow-wrap: anywhere; }
+.delivery-destination { display: grid; gap: .45rem; margin-left: auto; padding: .9rem 1.2rem; border: 1px solid #bdd1de; border-radius: .6rem; background: #fff; max-width: 100%; }
+.delivery-destination > a { color: #243c4c; font-size: 1.5rem; font-weight: 750; line-height: 1.35; overflow-wrap: anywhere; }
+.slack-notice { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; width: fit-content; max-width: 100%; margin: 0 0 1.2rem; color: #526b7a; font-size: .86rem; line-height: 1.5; }
+.slack-status-dot { width: .5rem; height: .5rem; border-radius: 50%; background: #81939c; flex-shrink: 0; }
+.slack-notice[data-status="SENT"] { color: #24654e; }
+.slack-notice[data-status="SENT"] .slack-status-dot { background: #29835e; }
+.slack-notice[data-status="FAILED"], .slack-notice[data-status="UNKNOWN"] { color: #a33b3b; }
+.slack-notice[data-status="FAILED"] .slack-status-dot, .slack-notice[data-status="UNKNOWN"] .slack-status-dot { background: #c34949; }
+.slack-notice[data-status="PARTIAL"] .slack-status-dot, .slack-notice[data-status="PENDING"] .slack-status-dot { background: #ac7a26; }
+.slack-notice button { padding: 0; border: 0; background: transparent; font-size: inherit; }
+.routing-assignment { margin: 1.1rem 1.5rem; padding: .9rem 1rem; background: #f4f8fb; border-left: 3px solid #bdd1de; border-radius: .35rem; color: #526b7a; font-size: .88rem; line-height: 1.65; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .context-patient { width: 100%; }
+  .delivery-destination { width: 100%; margin-left: 0; }
+}
 .history-help { padding: 0 1.4rem; margin: 0 0 1rem; color: #526b7a; font-size: .85rem; line-height: 1.6; }
 .directory-search { display: flex; gap: .65rem; align-items: center; flex-wrap: nowrap; min-width: 0; width: min(440px, 100%); }
 .directory-search input { flex: 1; min-width: 0; width: 0; }

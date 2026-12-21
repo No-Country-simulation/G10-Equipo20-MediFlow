@@ -72,7 +72,7 @@
     </select></label>
     <label>Prioridad<select name="priority" [(ngModel)]="priority" (ngModelChange)="load(true)">
       <option value="">Todas las prioridades</option><option value="ROUTINE">Rutina</option>
-      <option value="URGENT">Urgente</option><option value="CRITICAL">Crítica</option><option value="UNASSESSED">Sin evaluar</option>
+      <option value="URGENT">Urgente</option><option value="CRITICAL">Crítica</option><option value="AMBIGUOUS">Pendiente de confirmar</option><option value="UNASSESSED">Sin evaluar</option>
     </select></label>
     <label>Tipo documental<select name="documentType" [(ngModel)]="documentType" (ngModelChange)="load(true)">
       <option value="">Todos los tipos</option>

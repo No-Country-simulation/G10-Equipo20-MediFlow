@@ -157,13 +157,15 @@ def notifications(document_id: UUID, session: Db, settings: Config):
 @router.get('/documents/{document_id}/notifications/status', dependencies=[Depends(require_permission('DOCUMENTS_READ'))])
 def notification_status(document_id: UUID, session: Db, settings: Config):
     from app.schemas.processing import ProcessingResult
-    from app.services.notifications import notification_eligibility, notification_configuration
+    from app.services.notifications import notification_eligibility, notification_configuration, notification_delivery_summary
     document = DocumentRepository(session).get(document_id)
     if document is None:
         raise HTTPException(404, 'DOCUMENT_NOT_FOUND')
     result = ProcessingResult.model_validate(document.processing_result) if document.processing_result else None
     eligible, reason = notification_eligibility(result)
-    return {'eligible': eligible, 'reason': reason, **notification_configuration(settings)}
+    rows = session.scalars(select(SlackNotification).where(SlackNotification.document_id == document_id)).all()
+    return {'eligible': eligible, 'priority_reason': reason, **notification_configuration(settings),
+            **notification_delivery_summary(rows, settings.slack_max_attempts)}
 
 
 @router.post('/documents/{document_id}/notifications/{notification_id}/retry', status_code=204,

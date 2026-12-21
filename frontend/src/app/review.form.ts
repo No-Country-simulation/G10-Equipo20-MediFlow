@@ -1,10 +1,11 @@
 import { Component, EventEmitter, Input, Output, OnInit, inject, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
-import { Api } from "./api";
+import { Api, ApiError } from "./api";
 import { Classification, ExtractedField, Page, Result, label } from "./models";
+import { ValidationIssues } from './validation-issues';
 @Component({
   selector: "app-review-form",
-  imports: [FormsModule],
+  imports: [FormsModule, ValidationIssues],
   templateUrl: "./review.form.html",
 })
 export class ReviewForm implements OnInit {
@@ -14,8 +15,39 @@ export class ReviewForm implements OnInit {
   api = inject(Api);
   busy = signal(false);
   error = signal("");
+  checkedValidation = signal<Result['validation'] | null>(null);
+  reviewIssues() { return (this.checkedValidation() || this.result.validation)?.details?.filter(issue => issue.category !== 'WARNING' || issue.suggested_field) || []; }
+  fieldIssue(index: number) { return this.reviewIssues().find(issue => issue.index === index); }
+  fieldEntity(index: number) { const field = this.fields[index]; return this.fields.find(item => field.entity_id && item.entity_id === field.entity_id && ['medication_name', 'test_name'].includes(item.name))?.value; }
+  fieldOptions(current: string) { return [...new Set([current, ...this.suggestedFields])]; }
+  editField(index: number) {
+    this.action = 'CORRECT';
+    setTimeout(() => { const element = document.getElementById('editar-dato-' + (index + 1)); element?.scrollIntoView({behavior: 'smooth', block: 'center'}); element?.querySelector<HTMLInputElement>('input[name="value' + index + '"]')?.focus({preventScroll: true}); });
+  }
+  useVerifiedQuote(index: number) {
+    const issue = this.fieldIssue(index);
+    if (!issue?.can_use_quote || !issue.suggested_value || !issue.evidence) return;
+    this.fields[index].value = issue.suggested_value;
+    this.fields[index].evidence = structuredClone(issue.evidence);
+  }
+  reclassifyQuantity(index: number) { if (this.fieldIssue(index)?.suggested_field === 'medication_quantity') this.fields[index].name = 'medication_quantity'; }
   action = "APPROVE";
   notes = "";
+  priorityLevel = '';
+  get requiresPriority() {
+    return !!this.result.priority?.ambiguous || !!this.result.validation?.issues.includes('PRIORITY_AMBIGUOUS');
+  }
+  get canSubmit() {
+    return !this.busy() && this.confirmed && !!this.notes.trim()
+      && (this.action !== 'CORRECT' || !!this.priorityLevel || this.hasCorrections)
+      && (this.action === 'REJECT' || ((!this.requiresPriority || !!this.priorityLevel)
+        && (!this.priorityLevel || this.notes.trim().length >= 10)));
+  }
+  get hasCorrections() {
+    return JSON.stringify(this.fields) !== JSON.stringify(this.result.extraction?.fields ?? [])
+      || JSON.stringify(this.pages) !== JSON.stringify(this.result.content?.pages ?? [])
+      || JSON.stringify(this.classification) !== JSON.stringify(this.result.classification);
+  }
   confirmed = false;
   pages: Page[] = [];
   fields: ExtractedField[] = [];
@@ -40,6 +72,7 @@ export class ReviewForm implements OnInit {
   get suggestedFields() { return this.api.catalog().types.find(item => item.code === this.classification?.document_type)?.fields || []; }
   label = label;
   ngOnInit() {
+    if (this.result.validation?.issues.some(issue => /^FIELD_\d+_|MISSING_REQUIRED_FIELD:|INCOMPLETE_ENTITY:/.test(issue))) this.action = 'CORRECT';
     this.pages = structuredClone(
       this.result.content?.pages ?? [
         {
@@ -72,7 +105,7 @@ export class ReviewForm implements OnInit {
     });
   }
   async submit() {
-    if (!this.confirmed || !this.notes.trim() || this.busy()) return;
+    if (!this.canSubmit) return;
     this.busy.set(true);
     this.error.set("");
     try {
@@ -81,10 +114,13 @@ export class ReviewForm implements OnInit {
         notes: this.notes.trim(),
         confirmed_source_review: true,
       };
+      if (this.action !== 'REJECT' && this.priorityLevel) {
+        body['priority_resolution'] = {level: this.priorityLevel, justification: this.notes.trim()};
+      }
       if (this.action === "CORRECT") {
-        body["content"] = { pages: this.pages };
-        body["classification"] = this.classification;
-        body["extraction"] = {
+        if (JSON.stringify(this.pages) !== JSON.stringify(this.result.content?.pages ?? [])) body["content"] = { pages: this.pages };
+        if (JSON.stringify(this.classification) !== JSON.stringify(this.result.classification)) body["classification"] = this.classification;
+        if (JSON.stringify(this.fields) !== JSON.stringify(this.result.extraction?.fields ?? [])) body["extraction"] = {
           fields: this.fields.map((f) => ({
             ...f,
             unit: f.unit?.trim() || null,
@@ -96,6 +132,7 @@ export class ReviewForm implements OnInit {
       this.completed.emit();
     } catch (e) {
       this.error.set((e as Error).message);
+      if (e instanceof ApiError && e.validation) this.checkedValidation.set(e.validation);
     } finally {
       this.busy.set(false);
     }

@@ -52,6 +52,10 @@ def submit_review(document_id: UUID, request: ReviewRequest,
     try:
         return review_document(document_id, request, session, settings, actor_id=staff["id"])
     except DocumentError as exc:
+        if exc.validation is not None:
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=exc.status_code, content={'detail': exc.detail,
+                'message': 'Todavía hay datos que corregir. Revisa las incidencias indicadas.', 'validation': exc.validation})
         raise HTTPException(exc.status_code, exc.detail) from None
     except SQLAlchemyError:
         session.rollback()
@@ -134,7 +138,7 @@ def upload_and_triage(
 def list_documents(
     session: Annotated[Session, Depends(get_session)],
     status: DocumentStatus | None = None,
-    priority: Literal["ROUTINE", "URGENT", "CRITICAL", "UNASSESSED"] | None = None,
+    priority: Literal["ROUTINE", "URGENT", "CRITICAL", "UNASSESSED", "AMBIGUOUS"] | None = None,
     country: Annotated[str | None, Query()] = None,
     destination: Annotated[str | None, Query(max_length=60)] = None,
     q: Annotated[str, Query(max_length=255)] = "",
@@ -171,7 +175,7 @@ def list_documents(
     if status is not None:
         query = query.where(Document.status == status.value)
     if priority is not None:
-        query = query.where(func.coalesce(Document.processing_result["priority"]["level"].astext, "UNASSESSED") == priority)
+        query = query.where(Document.priority_expression() == priority)
     if destination is not None:
         if destination == "REVISION_HUMANA":
             query = query.where(Document.status == DocumentStatus.EN_REVISION_HUMANA.value)
@@ -210,7 +214,7 @@ def document_summary(session: Annotated[Session, Depends(get_session)],
                      settings: Annotated[Settings, Depends(get_settings)],
                      country: str | None = None):
     code = selected_country(country, settings)
-    priority = func.coalesce(Document.processing_result["priority"]["level"].astext, "UNASSESSED")
+    priority = Document.priority_expression()
     try:
         rows = session.execute(select(Document.status, priority, func.count())
                                .where(Document.country == code).group_by(Document.status, priority)).all()
@@ -353,7 +357,11 @@ def get_processing_result(
         raise HTTPException(404, "DOCUMENT_NOT_FOUND")
     if document.processing_result is None:
         raise HTTPException(409, "DOCUMENT_NOT_PROCESSED")
-    return ProcessingResult.model_validate(document.processing_result)
+    result = ProcessingResult.model_validate(document.processing_result)
+    if result.validation:
+        from app.services.processing_validation import describe_validation
+        result.validation = describe_validation(result.validation, result.extraction, result.content)
+    return result
 
 
 @router.get("/{document_id}/history", response_model=list[StateEvent], dependencies=[Depends(require_permission("DOCUMENTS_READ"))])

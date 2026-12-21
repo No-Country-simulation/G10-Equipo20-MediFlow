@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.lifecycle import DocumentStatus
 from app.core.document_catalog import DocumentType, Specialty
 
@@ -78,6 +78,16 @@ class ValidationIssue(StructuredModel):
     category: Literal["MISSING", "INCONSISTENCY", "WARNING"]
     field: str | None = None
     evidence: Evidence | None = None
+    index: int | None = None
+    entity_id: str | None = None
+    entity_label: str | None = None
+    title: str | None = None
+    message: str | None = None
+    suggestion: str | None = None
+    value: str | None = None
+    suggested_value: str | None = None
+    suggested_field: str | None = None
+    can_use_quote: bool = False
 
 
 class FieldCheck(StructuredModel):
@@ -87,13 +97,32 @@ class FieldCheck(StructuredModel):
     issues: list[str] = Field(default_factory=list)
 
 
+class PriorityResolution(StructuredModel):
+    level: Literal["ROUTINE", "URGENT", "CRITICAL"]
+    justification: str = Field(min_length=10, max_length=2000)
+
+    @field_validator('justification')
+    @classmethod
+    def meaningful_justification(cls, value):
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError('La justificación debe tener al menos 10 caracteres.')
+        return value
+
+
+class HumanPriorityDecision(PriorityResolution):
+    actor_id: str
+    reviewed_at: datetime
+
+
 class PriorityResult(StructuredModel):
     level: Literal["ROUTINE", "URGENT", "CRITICAL"]
-    source: Literal["DEFAULT", "EXPLICIT"]
+    source: Literal["DEFAULT", "EXPLICIT", "HUMAN_REVIEW"]
     evidence: Evidence | None = None
     ambiguous: bool = False
     rule_version: str = "explicit-priority-v1"
     reason: str | None = None
+    human_decision: HumanPriorityDecision | None = None
 
 
 class QualityComponents(StructuredModel):
@@ -184,6 +213,7 @@ class MedicationData(StructuredModel):
     route: ExtractedField | None = None
     duration: ExtractedField | None = None
     concentration: ExtractedField | None = None
+    quantity: ExtractedField | None = None
 
 
 class LaboratoryData(StructuredModel):
@@ -208,6 +238,7 @@ class ReviewRequest(StructuredModel):
     content: ContentResult | None = None
     classification: ClassificationResult | None = None
     extraction: ExtractionResult | None = None
+    priority_resolution: PriorityResolution | None = None
 
 
 class ReviewAudit(StructuredModel):
@@ -217,3 +248,4 @@ class ReviewAudit(StructuredModel):
     notes: str
     reviewed_at: datetime
     previous_result: ProcessingResult
+    priority_resolution: HumanPriorityDecision | None = None

@@ -68,8 +68,12 @@ def notification_eligibility(result):
     if result is None or result.priority is None:
         return False, 'SLACK_PRIORITY_NOT_ASSESSED'
     priority = result.priority
+    if priority.ambiguous:
+        return False, 'SLACK_PRIORITY_NOT_CONFIRMED'
     if priority.level == 'ROUTINE':
         return False, 'SLACK_ROUTINE_NOT_NOTIFIED'
+    if priority.source == 'HUMAN_REVIEW' and priority.human_decision:
+        return True, 'SLACK_PRIORITY_CONFIRMED_BY_REVIEW'
     if priority.source != 'EXPLICIT' or priority.evidence is None:
         return False, 'SLACK_PRIORITY_NOT_CONFIRMED'
     from app.services.processing_validation import evidence_supported
@@ -83,6 +87,25 @@ def notification_configuration(settings):
     urgent = bool(settings.slack_webhook_url_urgente.get_secret_value().strip())
     return {'critical_configured': urgent or primary, 'urgent_configured': urgent or primary,
             'urgent_uses_main_webhook': not urgent and primary}
+
+
+def notification_delivery_summary(rows, max_attempts=3):
+    """Report actual outbox delivery, independently of priority-alert eligibility."""
+    sent = sum(row.status == 'SENT' for row in rows)
+    if not rows:
+        status = 'NOT_SCHEDULED'
+    elif sent == len(rows):
+        status = 'SENT'
+    elif sent:
+        status = 'PARTIAL'
+    elif any(row.status == 'UNKNOWN' for row in rows):
+        status = 'UNKNOWN'
+    elif any(row.status == 'PENDING' or (row.retryable and row.attempts < max_attempts) for row in rows):
+        status = 'PENDING'
+    else:
+        status = 'FAILED'
+    return {'delivery_status': status, 'reason': 'SLACK_DELIVERY_' + status,
+            'sent_count': sent, 'total_count': len(rows)}
 
 
 def schedule_destination_notification(session, document, result, settings):
@@ -103,7 +126,8 @@ def schedule_destination_notification(session, document, result, settings):
         schedule_email_notification(session, document, destination, event, settings)
     if destination is None or not destination.slack_webhook_url:
         return
-    payload = notification_payload(document, result, settings, event=event, destination_name=destination.name)
+    payload = notification_payload(document, result, settings, event=event, destination_name=destination.name,
+                                   urgent_channel=destination.code == 'COLA_URGENCIAS_MEDICAS')
     now = datetime.now(UTC)
     session.execute(insert(SlackNotification).values(document_id=document.document_id,
         level=event, destination_code=destination.code, status='PENDING',

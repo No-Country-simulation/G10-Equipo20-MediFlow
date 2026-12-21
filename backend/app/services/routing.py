@@ -15,7 +15,7 @@ def route_classification(classification: ClassificationResult, priority: Priorit
             if destination is None or not destination.active:
                 raise DocumentError(422, "NO_ROUTING_RULE")
             return RoutingResult(destination=destination.code, routed_at=datetime.now(UTC),
-                                 rule_version="evidence-priority-v2", reason="La prioridad explícita prevalece sobre las reglas por tipo y especialidad.")
+                                 rule_version="evidence-priority-v2", reason="La prioridad confirmada en revisión humana prevalece sobre las reglas por tipo y especialidad." if priority.source == 'HUMAN_REVIEW' else "La prioridad explícita prevalece sobre las reglas por tipo y especialidad.")
         if classification.specialty in ("OTHER", "UNKNOWN"):
             raise DocumentError(422, "NO_ROUTING_RULE")
         rules = session.scalars(select(RoutingRule).join(Destination).where(
