@@ -12,6 +12,7 @@ export interface DocumentRecord {
   patient_id: number | null;
   patient_match_status: string;
   patient_match_reason: string | null;
+  review_assignee?: string | null;
 }
 export interface Patient {
   id: number;
@@ -97,10 +98,14 @@ export interface DocumentCatalog {
 export interface DocumentSummary {
   country: string;
   total: number;
+  by_format?: Record<string, number>;
   by_status: Record<string, number>;
   by_priority: Record<string, number>;
   pending_review: number;
   delivered_local: number;
+  oldest_review_minutes: number | null;
+  received_today: number;
+  active_jobs: number;
 }
 const catalogLabels: Record<string, string> = {};
 export function registerCatalog(catalog: DocumentCatalog) {
@@ -181,7 +186,7 @@ export const STATUSES = [
   "RECHAZADO",
   "FALLO_TECNICO",
 ];
-export function label(value: string, fields?: ExtractedField[]): string {
+export function label(value: string, fields?: ExtractedField[], fallback?: string): string {
   const fieldIssue = /^FIELD_(\d+)_(VALUE_NOT_SUPPORTED|EVIDENCE_NOT_FOUND|UNIT_NOT_SUPPORTED|QUANTITY_AS_DURATION)$/.exec(value);
   if (fieldIssue) {
     const index = Number(fieldIssue[1]), field = fields?.[index];
@@ -195,10 +200,34 @@ export function label(value: string, fields?: ExtractedField[]): string {
   return (
     (
       {
+        INVALID_CREDENTIALS: "Los datos de acceso son incorrectos",
+        INVALID_FILTER_RANGE: "La fecha inicial debe ser anterior a la fecha final",
+        INVALID_TEXT_INPUT: "Escribe un texto válido para continuar",
+        DOCUMENT_NOT_FOUND: "No se encontró el documento",
+        DOCUMENT_FILE_NOT_FOUND: "El archivo original no está disponible",
+        DOCUMENT_NOT_PROCESSED: "El documento aún no se ha analizado",
+        DOCUMENT_LIST_UNAVAILABLE: "No se pudieron consultar los documentos",
+        DOCUMENT_SUMMARY_UNAVAILABLE: "No se pudieron actualizar los indicadores",
+        UPLOAD_STORAGE_UNAVAILABLE: "No se pudo guardar el archivo, inténtalo de nuevo",
+        PASSWORD_REQUIRED: "Escribe una contraseña",
+        PATIENT_IDENTITY_EXISTS: "Ya existe un paciente con esta identificación",
+        PATIENT_NAME_REQUIRED: "Escribe el nombre del paciente",
+        DESTINATION_EXISTS: "Ya existe un destino con este código",
+        DESTINATION_NOT_ACTIVE: "El destino está desactivado",
+        DESTINATION_NOT_FOUND: "No se encontró el destino",
+        ROUTING_RULE_EXISTS: "Ya existe una regla para esta selección",
+        DESTINATION_HAS_RULES: "Retira las reglas asociadas antes de eliminar el destino",
+        DESTINATION_HAS_HISTORY: "El destino tiene historial y no se puede eliminar",
+        UNSUPPORTED_COUNTRY: "Selecciona un país disponible",
+        RESERVED_VARIABLE: "Esta variable está reservada",
+        BUILTIN_PERMISSION: "Este permiso del sistema no se puede eliminar",
+        UNKNOWN_REQUIRED_FIELD: "Revisa los campos obligatorios del tipo documental",
+        AUTH_REQUIRED: "Inicia sesión para continuar",
+        FORBIDDEN: "Tu cuenta no tiene permiso para realizar esta acción",
         UNASSESSED: "Sin evaluar",
         AMBIGUOUS: "Pendiente de confirmar",
-        REVIEW_PRIORITY_CONFIRMATION_REQUIRED: "Selecciona y justifica la prioridad antes de resolver el documento.",
-        LOGIN_RATE_LIMITED: "Demasiados intentos fallidos. Espera unos minutos antes de volver a iniciar sesión.",
+        REVIEW_PRIORITY_CONFIRMATION_REQUIRED: "Selecciona y justifica la prioridad antes de resolver el documento",
+        LOGIN_RATE_LIMITED: "Demasiados intentos fallidos. Espera unos minutos antes de volver a iniciar sesión",
         GENERAL_MEDICINE: "Medicina general",
         RADIOLOGY: "Radiología",
         PRESCRIPTION: "Receta médica",
@@ -243,7 +272,7 @@ export function label(value: string, fields?: ExtractedField[]): string {
         patient_age: "Edad del paciente",
         patient_identity: "Identificación del paciente",
         ordered_test: "Examen solicitado",
-        ACCOUNT_ALREADY_EXISTS: "Ya existe una cuenta con ese email o identificación",
+        ACCOUNT_ALREADY_EXISTS: "Ya existe una cuenta con ese correo o identificación",
         ACCOUNT_DISABLED: "Esta cuenta está desactivada",
         DUPLICATE_OR_REFERENCED_RECORD: "El registro ya existe o está siendo utilizado",
         ROLE_IN_USE: "El rol está asignado a empleados. Reasígnalos antes de eliminarlo",
@@ -277,18 +306,23 @@ export function label(value: string, fields?: ExtractedField[]): string {
         PROFESSIONAL_LICENSE_NOT_PRESENT: "No consta matrícula profesional; dato opcional",
         TEXT_VALIDATED: "Texto validado y guardado",
         DOCUMENT_ALREADY_PROCESSING: "El documento ya tiene un análisis en curso o en cola",
-        POLICY_VERSION_CONFLICT: "La configuración cambió. Recarga antes de guardar.",
+        POLICY_VERSION_CONFLICT: "La configuración cambió. Recarga antes de guardar",
+        REVIEW_ASSIGNED: "Caso tomado para revisión",
+        REVIEW_RELEASED: "Caso liberado",
+        REVIEW_ASSIGNED_TO_OTHER: "Otro operador tiene este caso en revisión",
+        DOCUMENT_EXACT_DUPLICATE: "Ya existe un original con el mismo contenido en este país",
+        SLACK_DISABLED: "Las notificaciones de Slack están desactivadas",
         SLACK_NOT_CONFIGURED: "Webhook de Slack no configurado",
-        SLACK_PRIORITY_NOT_ASSESSED: "Aún no se ha evaluado la prioridad para Slack.",
-        SLACK_ROUTINE_NOT_NOTIFIED: "Sin alerta de urgencia: el documento tiene prioridad de rutina.",
-        SLACK_DELIVERY_SENT: "Slack: aviso enviado.",
-        SLACK_DELIVERY_PENDING: "Slack: envío pendiente.",
-        SLACK_DELIVERY_PARTIAL: "Slack: aviso enviado; hay otros envíos sin completar.",
-        SLACK_DELIVERY_UNKNOWN: "Slack: recepción sin confirmar.",
-        SLACK_DELIVERY_FAILED: "Slack: no se pudo enviar el aviso.",
-        SLACK_DELIVERY_NOT_SCHEDULED: "Slack: aún no hay un envío registrado.",
-        SLACK_PRIORITY_NOT_CONFIRMED: "Sin aviso a Slack: la prioridad no tiene evidencia comprobable.",
-        SLACK_PRIORITY_CONFIRMED: "El documento cumple los criterios para un aviso a Slack. El estado de envío se muestra abajo.",
+        SLACK_PRIORITY_NOT_ASSESSED: "Aún no se ha evaluado la prioridad para Slack",
+        SLACK_ROUTINE_NOT_NOTIFIED: "Sin alerta de urgencia: el documento tiene prioridad de rutina",
+        SLACK_DELIVERY_SENT: "Slack: aviso enviado",
+        SLACK_DELIVERY_PENDING: "Slack: envío pendiente",
+        SLACK_DELIVERY_PARTIAL: "Slack: aviso enviado; hay otros envíos sin completar",
+        SLACK_DELIVERY_UNKNOWN: "Slack: recepción sin confirmar",
+        SLACK_DELIVERY_FAILED: "Slack: no se pudo enviar el aviso",
+        SLACK_DELIVERY_NOT_SCHEDULED: "Slack: aún no hay un envío registrado",
+        SLACK_PRIORITY_NOT_CONFIRMED: "Sin aviso a Slack: la prioridad no tiene evidencia comprobable",
+        SLACK_PRIORITY_CONFIRMED: "El documento cumple los criterios para un aviso a Slack. El estado de envío se muestra abajo",
         SLACK_INVALID_WEBHOOK: "Comprueba la dirección del webhook de Slack",
         SLACK_CONNECTION_FAILED: "No se pudo conectar con Slack",
         SLACK_DELIVERY_UNCERTAIN: "No se pudo confirmar si Slack recibió el mensaje",
@@ -307,10 +341,10 @@ export function label(value: string, fields?: ExtractedField[]): string {
         NO_EXTRACTED_FIELDS: "No hay campos extraídos",
         CLASSIFICATION_EVIDENCE_NOT_FOUND: "La evidencia del tipo no aparece en el texto",
         CLASSIFICATION_SPECIALTY_CONFLICT: "El tipo y la especialidad no coinciden",
-        GEMINI_UNAVAILABLE: "El servicio de análisis no está disponible. Puedes reintentar.",
-        GEMINI_QUOTA_EXCEEDED: "Se alcanzó la cuota del servicio de análisis.",
-        GEMINI_TIMEOUT: "El análisis superó el tiempo de espera.",
-        DOCUMENT_STORAGE_UNAVAILABLE: "No se pudo acceder al original. Intenta nuevamente.",
+        GEMINI_UNAVAILABLE: "El servicio de análisis no está disponible. Puedes reintentar",
+        GEMINI_QUOTA_EXCEEDED: "Se alcanzó la cuota del servicio de análisis",
+        GEMINI_TIMEOUT: "El análisis superó el tiempo de espera",
+        DOCUMENT_STORAGE_UNAVAILABLE: "No se pudo acceder al original. Intenta nuevamente",
         RETRIES_EXHAUSTED: "Se agotaron los intentos de procesamiento",
         UPLOAD_RECEIVED: "Archivo recibido",
         FILE_VALIDATED: "Formato y contenido del archivo verificados",
@@ -349,7 +383,7 @@ export function label(value: string, fields?: ExtractedField[]): string {
         NEUMOLOGIA: "Neumología",
         CARDIOPULMONAR: "Cardiopulmonar",
       } as Record<string, string>
-    )[value] ?? value.replaceAll("_", " ")
+    )[value] ?? fallback ?? value.replaceAll("_", " ")
   );
 }
 
@@ -357,5 +391,6 @@ export interface ClinicalEntity {entity_id: string | null; name?: ExtractedField
 export interface ProcessingJob {id: string; document_id: string; status: string; active_node: string | null; completed_nodes: string[]; provider_calls: Record<string,number>; attempt: number; error_code: string | null; updated_at: string;}
 export interface DocumentaryPolicy {document_type: string; version: number; required_groups: string[][]; weights: Record<string,number>; threshold: number;}
 export interface Backup {id: number; status: string; attempts: number; error_code: string | null;}
-export interface SlackNotification {destination_code?: string | null; id: number; level: string; status: 'PENDING' | 'SENT' | 'FAILED' | 'UNKNOWN'; attempts: number; sent_at: string | null; error_code: string | null; will_retry: boolean;}
-export interface SlackStatus {eligible: boolean; reason: string; priority_reason: string; delivery_status: string; sent_count: number; total_count: number; critical_configured: boolean; urgent_configured: boolean; urgent_uses_main_webhook: boolean;}
+export interface DuplicateCandidate { document_id: string; original_filename: string; kind: "EXACT" | "POSSIBLE"; }
+export interface SlackNotification {can_retry: boolean;destination_code?: string | null; id: number; level: string; status: 'PENDING' | 'SENT' | 'FAILED' | 'UNKNOWN'; attempts: number; sent_at: string | null; error_code: string | null; will_retry: boolean;}
+export interface SlackStatus {enabled: boolean;eligible: boolean; reason: string; priority_reason: string; delivery_status: string; sent_count: number; total_count: number; critical_configured: boolean; urgent_configured: boolean; urgent_uses_main_webhook: boolean;}

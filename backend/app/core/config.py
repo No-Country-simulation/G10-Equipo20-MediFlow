@@ -1,13 +1,15 @@
 import os
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field, SecretStr
+from pydantic import AwareDatetime, BaseModel, EmailStr, Field, SecretStr
 from sqlalchemy import URL
 
 
 class Settings(BaseModel):
+    local_guest_reentry: bool = False
     postgres_host: str = "db"
     postgres_port: int = Field(default=5432, ge=1, le=65535)
     postgres_db: str = "mediflow"
@@ -28,6 +30,7 @@ class Settings(BaseModel):
     gemini_model: str = "gemini-3.1-flash-lite"
     openai_api_key: SecretStr = SecretStr("")
     openai_model: str = "gpt-4o-mini"
+    slack_delivery_since: AwareDatetime | None = None
     slack_webhook_url: SecretStr = SecretStr('')
     slack_webhook_url_urgente: SecretStr = SecretStr('')
     slack_max_attempts: int = Field(default=3, ge=1, le=10)
@@ -40,6 +43,10 @@ class Settings(BaseModel):
     min_document_quality: float = Field(default=0.85, ge=0, le=1)
     admin_bootstrap_password: SecretStr = SecretStr("")
     admin_bootstrap_email: EmailStr | Literal[""] = ""
+
+    @property
+    def slack_enabled(self) -> bool:
+        return self.slack_delivery_since is not None and self.slack_delivery_since <= datetime.now(UTC)
 
     @property
     def database_url(self) -> URL:
@@ -60,4 +67,5 @@ def get_settings() -> Settings:
         field: os.environ[field.upper()]
         for field in Settings.model_fields
         if field.upper() in os.environ
+        and (field != "slack_delivery_since" or os.environ[field.upper()].strip())
     })

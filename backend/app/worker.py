@@ -41,8 +41,10 @@ def main():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     engine, settings = get_engine(), get_settings()
-    notifications = threading.Thread(target=notification_loop, args=(engine, settings, stop), daemon=True)
-    notifications.start()
+    notifications = None
+    if settings.slack_delivery_since is not None:
+        notifications = threading.Thread(target=notification_loop, args=(engine, settings, stop), daemon=True)
+        notifications.start()
     next_login_cleanup = datetime.now(UTC)
     while not stop.is_set():
         job = None
@@ -88,7 +90,8 @@ def main():
         except Exception:
             log.warning("Worker database/storage unavailable; retrying")
         stop.wait(1 if job else 3)
-    notifications.join(timeout=12)
+    if notifications is not None:
+        notifications.join(timeout=12)
 
 
 if __name__ == "__main__":

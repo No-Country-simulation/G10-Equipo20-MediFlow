@@ -4,6 +4,8 @@ services:
     build:
       context: ./backend
       target: runtime
+    volumes:
+      - guest_samples:/var/lib/mediflow-samples
     environment: &api-environment
       POSTGRES_HOST: db
       POSTGRES_DB: ${POSTGRES_DB:-mediflow}
@@ -14,6 +16,7 @@ services:
       R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
       R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
       R2_BUCKET_NAME: ${R2_BUCKET_NAME:-}
+      LOCAL_GUEST_REENTRY: ${LOCAL_GUEST_REENTRY:-false}
       R2_REGION: ${R2_REGION:-auto}
       R2_OBJECT_PREFIX: ${R2_OBJECT_PREFIX:-mediflow}
       DEFAULT_COUNTRY: ${DEFAULT_COUNTRY:-EC}
@@ -21,6 +24,7 @@ services:
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      SLACK_DELIVERY_SINCE: ${SLACK_DELIVERY_SINCE:-}
       SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
       SLACK_WEBHOOK_URL_URGENTE: ${SLACK_WEBHOOK_URL_URGENTE:-}
       SLACK_MAX_ATTEMPTS: ${SLACK_MAX_ATTEMPTS:-3}
@@ -53,6 +57,8 @@ services:
     build:
       context: ./backend
       target: runtime
+    volumes:
+      - guest_samples:/var/lib/mediflow-samples
     command: ["python", "-m", "app.worker"]
     environment: *api-environment
     restart: unless-stopped
@@ -123,4 +129,5 @@ services:
       retries: 10
 
 volumes:
+  guest_samples:
   postgres_data:

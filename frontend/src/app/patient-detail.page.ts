@@ -1,3 +1,4 @@
+import { Pager } from "./pager";
 import { Component, inject, signal } from "@angular/core";
 import { ActivatedRoute, RouterLink } from "@angular/router";
 import { FormsModule } from "@angular/forms";
@@ -7,17 +8,17 @@ import { DocumentRecord, Patient, label } from "./models";
 
 @Component({
   selector: "app-patient-detail",
-  imports: [RouterLink, FormsModule, DatePipe],
+  imports: [Pager, RouterLink, FormsModule, DatePipe],
   template: `
-    <a routerLink="/patients" class="back-link">← Volver a pacientes</a>
+    <a routerLink="/patients" class="back-link">Volver a pacientes</a>
     @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
     @if (message()) { <p class="notice" role="status">{{ message() }}</p> }
     @if (patient(); as p) {
       <div class="page-heading"><div><h1>{{ p.name }}</h1>
-        <p class="subtitle">Paciente #{{ p.id }} · {{ p.country }} · {{ p.identity_type }} {{ p.identity_number }}</p>
+        <p class="subtitle">Paciente #{{ p.id }}, {{ p.country }}, {{ p.identity_type }} {{ p.identity_number }}</p>
       </div></div>
       <section class="panel catalog-panel"><div class="panel-heading"><h2>Datos básicos</h2></div>
-        <p class="muted">La coincidencia de formato no verifica la identidad civil. Corrige aquí los datos confirmados con el original.</p>
+        <p class="muted">La coincidencia de formato no verifica la identidad civil. Corrige aquí los datos confirmados con el original</p>
         <form (ngSubmit)="save()" class="catalog-form">
           <label>Nombre <input name="name" [(ngModel)]="name" required /></label>
           <label>Edad <input name="age" type="number" min="0" max="130" [(ngModel)]="age" /></label>
@@ -26,13 +27,13 @@ import { DocumentRecord, Patient, label } from "./models";
         </form>
       </section>
       <section class="panel catalog-panel"><div class="panel-heading"><h2>Documentos asociados</h2></div>
-        @if (!documents().length) { <p class="muted">No hay documentos asociados.</p> }
+        @if (!documents().length) { <p class="muted">No hay documentos asociados</p> }
         @else { <div class="table-scroll"><table><thead><tr><th>Documento</th><th>Estado</th><th>Recibido</th></tr></thead><tbody>
-          @for (doc of documents(); track doc.document_id) {
+          @for (doc of pgdocuments.slice(documents()); track doc.document_id) {
             <tr><td><a [routerLink]="['/documents', doc.document_id]">{{ doc.original_filename }}</a></td>
               <td>{{ label(doc.status) }}</td><td>{{ doc.received_at | date:'dd/MM/yyyy, HH:mm' }}</td></tr>
           }
-        </tbody></table></div> }
+        </tbody></table></div><app-pager #pgdocuments [total]="documents().length" /> }
       </section>
     }
   `,
@@ -62,7 +63,7 @@ export class PatientDetailPage {
     try {
       const patient = await this.api.updatePatient(this.id, { name: this.name.trim(), age: this.age,
         identity_number: this.identity.trim() });
-      this.patient.set(patient); this.message.set("Datos guardados y cambio registrado en auditoría.");
+      this.patient.set(patient); this.message.set("Datos guardados y cambio registrado en auditoría");
     } catch (e) { this.error.set((e as Error).message); }
     finally { this.busy.set(false); }
   }

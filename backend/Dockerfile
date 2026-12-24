@@ -22,6 +22,7 @@ USER appuser
 CMD ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
 
 FROM base AS runtime
+RUN mkdir -p /var/lib/mediflow-samples && chown appuser /var/lib/mediflow-samples
 USER appuser
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

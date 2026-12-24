@@ -23,6 +23,9 @@ def run(config_path):
         expect(cards).to_contain_text('Una cantidad se guardó como duración')
         cards.screenshot(path=str(config_path.parent/'incidencias.png'))
         cards.get_by_role('button',name='Corregir dato #15',exact=True).click()
+        take_case = page.get_by_role('button', name='Tomar caso')
+        if take_case.count():
+            take_case.click()
         form=page.locator('app-review-form')
         expect(form.locator('input[name="value14"]')).to_be_focused()
         expect(form.locator('select[name="action"]')).to_have_value('CORRECT')

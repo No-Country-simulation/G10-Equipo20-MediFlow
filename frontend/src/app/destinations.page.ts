@@ -1,3 +1,6 @@
+import { Pager } from "./pager";
+import { Icon } from "./icon";
+import { confirmAction } from "./confirm";
 import { Component, inject, OnInit, signal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { RouterLink } from "@angular/router";
@@ -6,15 +9,15 @@ import { Destination, DestinationInput, RoutingRule, RoutingRuleInput, label } f
 
 @Component({
   selector: "app-destinations",
-  imports: [FormsModule, RouterLink],
+  imports: [Pager, FormsModule, RouterLink, Icon],
   template: `
-    <div class="page-heading"><div><h1>DESTINOS DE TRIAJE</h1>
-      <p class="subtitle">Departamentos, colas y sistemas que reciben una asignación lógica.</p>
+    <div class="page-heading"><div><h1>Destinos de triaje</h1>
+
     </div></div>
     @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
     @if (message()) { <p class="notice" role="status">{{ message() }}</p> }
     <section class="panel catalog-panel">
-      <div class="panel-heading"><div><h2>Destinos</h2><p class="muted">El código es estable; los destinos con reglas o historial se desactivan después de reasignar sus reglas.</p></div></div>
+      <div class="panel-heading"><div><h2>Destinos</h2><p class="muted">El código es estable; los destinos con reglas o historial se desactivan después de reasignar sus reglas</p></div></div>
       <form class="catalog-form" (ngSubmit)="createDestination()">
         <input name="code" [(ngModel)]="draft.code" placeholder="CÓDIGO_NUEVO" required pattern="[A-Z][A-Z0-9_]{2,59}" aria-label="Código del destino" />
         <input name="name" [(ngModel)]="draft.name" placeholder="Nombre del destino" required aria-label="Nombre del destino" />
@@ -24,23 +27,23 @@ import { Destination, DestinationInput, RoutingRule, RoutingRuleInput, label } f
         <button class="primary" [disabled]="busy()">Crear destino</button>
       </form>
       <div class="table-scroll"><table><thead><tr><th>Destino</th><th>Tipo</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>
-        @for (item of destinations(); track item.code) {
+        @for (item of pgdestinations.slice(destinations()); track item.code) {
           <tr><td>
             <strong>{{ item.name }}</strong>
             <small class="catalog-code">{{ item.code }}</small></td>
             <td>{{ kindLabel(item.kind) }}</td><td>{{ item.active ? "Activo" : "Inactivo" }}</td>
-            <td>
-                <a class="secondary" [routerLink]="['/destinations', item.code, 'documents']">Abrir bandeja</a>
-                <a class="secondary" [routerLink]="['/destinations', item.code, 'edit']">Editar</a>
-                <button class="secondary" [disabled]="busy() || item.code === 'COLA_URGENCIAS_MEDICAS'" (click)="toggle(item)">{{ item.active ? "Desactivar" : "Activar" }}</button>
-                <button class="danger" [disabled]="busy() || item.code === 'COLA_URGENCIAS_MEDICAS'" (click)="deleteDestination(item)">Eliminar</button>
+            <td><div class="catalog-actions">
+                <a class="secondary" [routerLink]="['/destinations', item.code, 'documents']" title="Abrir bandeja" aria-label="Abrir bandeja"><app-icon name="inbox" /></a>
+                <a class="secondary" [routerLink]="['/destinations', item.code, 'edit']" title="Editar" aria-label="Editar"><app-icon name="pen" /></a>
+                <button class="secondary" [disabled]="busy() || item.code === 'COLA_URGENCIAS_MEDICAS'" (click)="toggle(item)" [title]="item.active ? 'Desactivar' : 'Activar'" [attr.aria-label]="item.active ? 'Desactivar' : 'Activar'"><app-icon [name]="item.active ? 'ban' : 'check'" /></button>
+                <button class="danger" aria-label="Eliminar" title="Eliminar" [disabled]="busy() || item.code === 'COLA_URGENCIAS_MEDICAS'" (click)="deleteDestination(item)"><app-icon name="trash-bin" /></button></div>
               </td></tr>
         }
-      </tbody></table></div>
+      </tbody></table></div><app-pager #pgdestinations [total]="destinations().length" />
     </section>
     <section class="panel catalog-panel">
       <div class="panel-heading"><div><h2>Reglas de asignación</h2>
-        <p class="muted">Una coincidencia de especialidad prevalece sobre «Cualquiera». La prioridad urgente explícita siempre va a Urgencias Médicas.</p></div></div>
+        <p class="muted">Una coincidencia de especialidad prevalece sobre «Cualquiera». La prioridad urgente explícita siempre va a Urgencias Médicas</p></div></div>
       <form class="catalog-form" (ngSubmit)="createRule()">
         <select name="document_type" [(ngModel)]="ruleDraft.document_type" aria-label="Tipo documental">
           @for (type of types; track type) { <option [value]="type">{{ label(type) }}</option> }
@@ -56,15 +59,15 @@ import { Destination, DestinationInput, RoutingRule, RoutingRuleInput, label } f
         <button class="primary" [disabled]="busy()">Crear regla</button>
       </form>
       <div class="table-scroll"><table><thead><tr><th>Documento</th><th>Especialidad</th><th>Destino</th><th>Acciones</th></tr></thead><tbody>
-        @for (rule of rules(); track rule.id) {
+        @for (rule of pgrules.slice(rules()); track rule.id) {
           <tr><td>{{ label(rule.document_type) }}</td><td>{{ rule.specialty === 'ANY' ? 'Cualquiera' : label(rule.specialty) }}</td>
             <td><select [ngModel]="rule.destination_code" [name]="'rule-' + rule.id" [attr.aria-label]="'Destino para ' + label(rule.document_type)" [disabled]="busy()" (ngModelChange)="changeRule(rule, $event)">
               @for (item of destinations(); track item.code) { @if (item.active || item.code === rule.destination_code) { <option [value]="item.code">{{ item.name }}</option> } }
             </select></td>
-            <td><button class="secondary" [disabled]="busy()" (click)="toggleRule(rule)">{{ rule.active ? 'Desactivar' : 'Activar' }}</button>
-              <button class="danger" [disabled]="busy()" (click)="deleteRule(rule)">Eliminar</button></td></tr>
+            <td><div class="catalog-actions"><button class="secondary" [disabled]="busy()" (click)="toggleRule(rule)" [title]="rule.active ? 'Desactivar' : 'Activar'" [attr.aria-label]="rule.active ? 'Desactivar' : 'Activar'"><app-icon [name]="rule.active ? 'ban' : 'check'" /></button>
+              <button class="danger" aria-label="Eliminar" title="Eliminar" [disabled]="busy()" (click)="deleteRule(rule)"><app-icon name="trash-bin" /></button></div></td></tr>
         }
-      </tbody></table></div>
+      </tbody></table></div><app-pager #pgrules [total]="rules().length" />
     </section>
   `,
 })
@@ -90,7 +93,7 @@ export class DestinationsPage implements OnInit {
   kindLabel(kind: string) { return { DEPARTMENT: "Departamento", QUEUE: "Cola", SYSTEM: "Sistema" }[kind] || kind; }
   async run(action: () => Promise<unknown>) {
     this.busy.set(true); this.error.set(""); this.message.set("");
-    try { await action(); await this.load(); this.message.set("Cambios guardados."); }
+    try { await action(); await this.load(); this.message.set("Cambios guardados"); }
     catch (error) { this.error.set((error as Error).message); }
     finally { this.busy.set(false); }
   }
@@ -99,15 +102,15 @@ export class DestinationsPage implements OnInit {
     void this.run(async () => { await this.api.createDestination(payload); this.draft = { code: "", name: "", kind: "DEPARTMENT" }; });
   }
   toggle(item: Destination) { void this.run(() => this.api.updateDestination(item.code, { active: !item.active })); }
-  deleteDestination(item: Destination) {
-    if (confirm(`¿Eliminar el destino «${item.name}»?`)) void this.run(() => this.api.deleteDestination(item.code));
+  async deleteDestination(item: Destination) {
+    if (await confirmAction("Eliminar destino", `Se retirará «${item.name}» del catálogo`, "Eliminar destino", true)) void this.run(() => this.api.deleteDestination(item.code));
   }
   createRule() { void this.run(() => this.api.createRule({ ...this.ruleDraft })); }
   changeRule(rule: RoutingRule, destination_code: string) {
     void this.run(() => this.api.updateRule(rule.id, { destination_code }));
   }
   toggleRule(rule: RoutingRule) { void this.run(() => this.api.updateRule(rule.id, { active: !rule.active })); }
-  deleteRule(rule: RoutingRule) {
-    if (confirm(`¿Eliminar la regla de ${this.label(rule.document_type)}?`)) void this.run(() => this.api.deleteRule(rule.id));
+  async deleteRule(rule: RoutingRule) {
+    if (await confirmAction("Eliminar regla", `Se retirará la regla de enrutamiento para ${this.label(rule.document_type)}`, "Eliminar regla", true)) void this.run(() => this.api.deleteRule(rule.id));
   }
 }

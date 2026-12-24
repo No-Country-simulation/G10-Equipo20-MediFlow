@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, Q
 from sqlalchemy import select, func, or_, cast, String, Float, case
 from datetime import datetime
 from app.models.patient import Patient
-from app.models.execution import ResultBackup
+from app.models.execution import ProcessingJob, ResultBackup
 from app.models.document import Document
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -19,7 +19,7 @@ from app.core.database import get_session
 from app.repositories.documents import DocumentRepository
 from app.schemas.document import DocumentResponse, DocumentList
 from app.services.documents import DocumentService
-from app.services.errors import DocumentError
+from app.services.errors import DocumentError, DuplicateDocument
 from app.services.storage import get_storage
 from app.providers.base import DocumentProvider, ProviderError
 from app.providers.gemini import GeminiProvider
@@ -62,6 +62,20 @@ def submit_review(document_id: UUID, request: ReviewRequest,
         raise HTTPException(503, "REVIEW_STORAGE_UNAVAILABLE") from None
 
 
+@router.put("/{document_id}/review-assignment", response_model=DocumentResponse)
+def review_assignment(document_id: UUID, action: Literal["CLAIM", "RELEASE"],
+                      session: Annotated[Session, Depends(get_session)],
+                      staff: Annotated[dict, Depends(require_permission("DOCUMENTS_REVIEW"))]):
+    from app.services.review import change_assignment
+    try:
+        return change_assignment(document_id, action, session, staff["id"])
+    except DocumentError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from None
+    except SQLAlchemyError:
+        session.rollback()
+        raise HTTPException(503, "REVIEW_STORAGE_UNAVAILABLE") from None
+
+
 @router.get("/{document_id}/reviews", response_model=list[ReviewAudit], dependencies=[Depends(require_permission("DOCUMENTS_READ"))])
 def get_reviews(document_id: UUID, session: Annotated[Session, Depends(get_session)]):
     try:
@@ -87,11 +101,14 @@ def upload_document(
     session: Annotated[Session, Depends(get_session)],
     settings: Annotated[Settings, Depends(get_settings)],
     country: Annotated[str | None, Form()] = None,
+    allow_duplicate: Annotated[bool, Form()] = True,
 ) -> DocumentResponse:
     try:
         service = DocumentService(DocumentRepository(session), get_storage(settings),
                                   settings.max_upload_bytes, selected_country(country, settings))
-        return service.ingest(file.filename, file.file)
+        return service.ingest(file.filename, file.file, allow_duplicate=allow_duplicate)
+    except DuplicateDocument:
+        raise HTTPException(409, "DOCUMENT_EXACT_DUPLICATE") from None
     except DocumentError as exc:
         detail = {"message": exc.detail, "status": DocumentStatus.RECHAZADO,
                   "document_id": str(exc.document_id)} if exc.document_id else exc.detail
@@ -207,29 +224,68 @@ class DocumentSummary(BaseModel):
     by_priority: dict[str, int]
     pending_review: int
     delivered_local: int
+    oldest_review_minutes: int | None
+    received_today: int
+    active_jobs: int
+    by_format: dict[str, int]
+
+
+@router.get("/areas", dependencies=[Depends(require_permission("DOCUMENTS_READ"))])
+def document_areas(session: Annotated[Session, Depends(get_session)]):
+    from app.models.destination import Destination
+    return [{"code": code, "name": name}
+            for code, name in session.execute(select(Destination.code, Destination.name).order_by(Destination.name))]
 
 
 @router.get("/summary", response_model=DocumentSummary, dependencies=[Depends(require_permission("DOCUMENTS_READ"))])
 def document_summary(session: Annotated[Session, Depends(get_session)],
                      settings: Annotated[Settings, Depends(get_settings)],
                      country: str | None = None):
-    code = selected_country(country, settings)
+    return build_summary(session, settings, selected_country(country, settings))
+
+
+def build_summary(session: Session, settings: Settings, code: str, *, allowed_ids=None):
+    scope = Document.country == code
+    if allowed_ids is not None:
+        scope = scope & Document.document_id.in_(allowed_ids)
     priority = Document.priority_expression()
     try:
-        rows = session.execute(select(Document.status, priority, func.count())
-                               .where(Document.country == code).group_by(Document.status, priority)).all()
-        by_status, by_priority = {}, {}
-        for status, level, count in rows:
+        rows = session.execute(select(Document.status, priority, Document.format, func.count())
+                               .where(scope).group_by(Document.status, priority, Document.format)).all()
+        by_status, by_priority, by_format = {}, {}, {}
+        for status, level, kind, count in rows:
+            kind = kind or "unknown"
+            by_format[kind] = by_format.get(kind, 0) + count
             by_status[status] = by_status.get(status, 0) + count
             by_priority[level] = by_priority.get(level, 0) + count
         delivered = session.scalar(select(func.count()).select_from(Document).where(
-            Document.country == code,
+            scope,
             Document.processing_result["routing"]["delivery_status"].astext == "DELIVERED_LOCAL"))
-        return DocumentSummary(country=code, total=sum(by_status.values()), by_status=by_status,
+        from zoneinfo import ZoneInfo
+        now = datetime.now(ZoneInfo(settings.app_timezone))
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        oldest, today = session.execute(select(
+            func.min(Document.received_at).filter(Document.status == "EN_REVISION_HUMANA"),
+            func.count().filter(Document.received_at >= start),
+        ).where(scope)).one()
+        jobs = session.scalar(select(func.count()).select_from(ProcessingJob).join(
+            Document, Document.document_id == ProcessingJob.document_id
+        ).where(scope, ProcessingJob.status.in_(("RUNNING", "QUEUED"))))
+        return DocumentSummary(country=code, by_format=by_format, received_today=today, active_jobs=jobs,
+                               oldest_review_minutes=max(0, int((now - oldest).total_seconds() // 60)) if oldest else None, total=sum(by_status.values()), by_status=by_status,
                                by_priority=by_priority, pending_review=by_status.get("EN_REVISION_HUMANA", 0),
                                delivered_local=delivered or 0)
     except SQLAlchemyError:
         raise HTTPException(503, "DOCUMENT_SUMMARY_UNAVAILABLE") from None
+
+
+@router.get("/{document_id}/duplicates", dependencies=[Depends(require_permission("DOCUMENTS_READ"))])
+def document_duplicates(document_id: UUID, session: Annotated[Session, Depends(get_session)]):
+    from app.services.duplicates import duplicate_candidates
+    document = DocumentRepository(session).get(document_id)
+    if document is None:
+        raise HTTPException(404, "DOCUMENT_NOT_FOUND")
+    return duplicate_candidates(session, document)
 
 
 @router.get("/{document_id}/preview", dependencies=[Depends(require_permission("DOCUMENTS_READ"))])

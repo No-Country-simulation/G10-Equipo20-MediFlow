@@ -34,6 +34,8 @@ class SlackNotifier:
         self.settings = settings
 
     def send(self, level, payload, *, webhook=None):
+        if not self.settings.slack_enabled:
+            return
         primary = self.settings.slack_webhook_url.get_secret_value().strip()
         urgent = self.settings.slack_webhook_url_urgente.get_secret_value().strip()
         if webhook is None:
@@ -83,8 +85,8 @@ def notification_eligibility(result):
 
 
 def notification_configuration(settings):
-    primary = bool(settings.slack_webhook_url.get_secret_value().strip())
-    urgent = bool(settings.slack_webhook_url_urgente.get_secret_value().strip())
+    primary = settings.slack_enabled and bool(settings.slack_webhook_url.get_secret_value().strip())
+    urgent = settings.slack_enabled and bool(settings.slack_webhook_url_urgente.get_secret_value().strip())
     return {'critical_configured': urgent or primary, 'urgent_configured': urgent or primary,
             'urgent_uses_main_webhook': not urgent and primary}
 
@@ -124,7 +126,7 @@ def schedule_destination_notification(session, document, result, settings):
     if destination is not None:
         from app.services.email_notifications import schedule_email_notification
         schedule_email_notification(session, document, destination, event, settings)
-    if destination is None or not destination.slack_webhook_url:
+    if not settings.slack_enabled or destination is None or not destination.slack_webhook_url:
         return
     payload = notification_payload(document, result, settings, event=event, destination_name=destination.name,
                                    urgent_channel=destination.code == 'COLA_URGENCIAS_MEDICAS')
@@ -138,7 +140,7 @@ def schedule_destination_notification(session, document, result, settings):
 
 def schedule_notification(session, document, result, settings):
     schedule_destination_notification(session, document, result, settings)
-    if not notification_eligibility(result)[0]:
+    if not settings.slack_enabled or not notification_eligibility(result)[0]:
         return
     priority = result.priority
     payload = notification_payload(document, result, settings, event=priority.level,
@@ -151,7 +153,10 @@ def schedule_notification(session, document, result, settings):
 
 
 def process_notification(session, settings, notifier=None):
+    if not settings.slack_enabled:
+        return False
     row = session.scalar(select(SlackNotification).where(
+        SlackNotification.created_at >= settings.slack_delivery_since,
         SlackNotification.status.in_(('PENDING', 'FAILED')), SlackNotification.retryable.is_(True),
         SlackNotification.attempts < settings.slack_max_attempts, SlackNotification.retry_at <= datetime.now(UTC))
         .order_by(SlackNotification.id).with_for_update(skip_locked=True).limit(1))

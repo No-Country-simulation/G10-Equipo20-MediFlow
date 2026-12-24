@@ -1,4 +1,5 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from app.schemas.lifecycle import StateEvent
 from app.schemas.processing import ProcessingResult, ReviewRequest, ReviewAudit, PriorityResult, HumanPriorityDecision
 from app.schemas.lifecycle import DocumentStatus as S
 from app.services.processing import locked_document
@@ -8,6 +9,28 @@ from app.services.routing import route_classification
 from app.services.triage import detect_priority, calculate_quality, local_alert
 from app.services.errors import DocumentError
 from app.services.patients import assess_patient, link_patient
+
+
+def change_assignment(document_id, action, session, actor_id):
+    document = locked_document(document_id, session)
+    if document.status != S.EN_REVISION_HUMANA:
+        raise DocumentError(409, "DOCUMENT_NOT_AWAITING_REVIEW")
+    owner = document.review_assignee
+    if owner and owner != actor_id:
+        raise DocumentError(409, "REVIEW_ASSIGNED_TO_OTHER")
+    now = datetime.now(UTC)
+    if action == "CLAIM":
+        document.review_owner_id = actor_id
+        document.review_owner_until = now + timedelta(minutes=30)
+    else:
+        document.review_owner_id = document.review_owner_until = None
+    if owner != document.review_assignee:
+        event = StateEvent(status=S.EN_REVISION_HUMANA, actor_id=actor_id, occurred_at=now,
+                           attempt=document.processing_attempts,
+                           reason="REVIEW_ASSIGNED" if action == "CLAIM" else "REVIEW_RELEASED")
+        document.state_history = [*document.state_history, event.model_dump(mode="json")]
+    session.commit()
+    return document
 
 
 def review_document(document_id, request: ReviewRequest, session, settings, *, actor_id: str) -> ProcessingResult:
@@ -20,6 +43,8 @@ def review_document(document_id, request: ReviewRequest, session, settings, *, a
     from app.services.documentary_policy import load_policy, annotate_text_evidence, clinical_projection
     if document.status != S.EN_REVISION_HUMANA or not document.processing_result:
         raise DocumentError(409, 'DOCUMENT_NOT_AWAITING_REVIEW')
+    if document.review_assignee and document.review_assignee != actor_id:
+        raise DocumentError(409, "REVIEW_ASSIGNED_TO_OTHER")
     previous = ProcessingResult.model_validate(document.processing_result)
     result = previous.model_copy(deep=True)
     corrections = {key: getattr(request, key) for key in ('content', 'classification', 'extraction') if getattr(request, key) is not None}
@@ -30,6 +55,7 @@ def review_document(document_id, request: ReviewRequest, session, settings, *, a
     if request.action == 'REJECT':
         if corrections or request.priority_resolution:
             raise DocumentError(422, 'INVALID_REVIEW_ACTION')
+        document.review_owner_id = document.review_owner_until = None
         transition(document, S.RECHAZADO, 'HUMAN_REVIEW_REJECT', actor_id=actor_id)
         result.status, result.routing, result.processed_at = S.RECHAZADO, None, datetime.now(UTC)
         document.rejection_reason = request.notes.strip()[:255]
@@ -93,6 +119,7 @@ def review_document(document_id, request: ReviewRequest, session, settings, *, a
     result.routing = route_classification(result.classification, result.priority, session)
     result.pipeline_version = 'documentary-v12'
     result.clinical_data = clinical_projection(result.extraction)
+    document.review_owner_id = document.review_owner_until = None
     transition(document, S.RESUELTO, 'HUMAN_REVIEW_' + request.action, actor_id=actor_id)
     transition(document, S.ENRUTADO, 'LOCAL_DESTINATION_REGISTERED', actor_id=actor_id)
     result.patient = link_patient(document, result.extraction, result.patient, session)

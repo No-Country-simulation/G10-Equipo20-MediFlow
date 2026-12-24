@@ -18,6 +18,9 @@ def run(config_path):
         page=context.new_page()
         page.goto(config['base_url']+'/review/'+config['document_id'])
         expect(page.locator('.triage-summary[data-priority="AMBIGUOUS"] strong')).to_have_text('Prioridad: Pendiente de confirmar')
+        take_case = page.get_by_role('button', name='Tomar caso')
+        if take_case.count():
+            take_case.click()
         form=page.locator('app-review-form')
         expect(form.get_by_text('Resolver prioridad pendiente',exact=True)).to_be_visible()
         button=form.get_by_role('button',name='Resolver y registrar destino',exact=True)

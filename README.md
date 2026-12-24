@@ -62,11 +62,11 @@ La plataforma incluye registro e inicio de sesión para pacientes. Desde su port
 
 El personal cuenta con un espacio separado, con roles y permisos para definir quién puede cargar, consultar, procesar, corregir o administrar información.
 
-### Avisos oportunos con Slack y una base preparada para email
+### Notificaciones locales
 
-**Slack está integrado al flujo de trabajo.** MediFlow genera avisos cuando detecta una prioridad urgente o crítica explícita, cuando un documento llega a una bandeja y cuando requiere revisión humana. Los mensajes permiten abrir el documento en la web.
+**Slack está desactivado por defecto.** Con `SLACK_DELIVERY_SINCE` vacío, la API y el worker omiten avisos nuevos, envíos y reintentos de Slack. Los destinos, webhooks guardados y registros de entrega se conservan.
 
-Los avisos se guardan en una cola persistente y el worker los envía en segundo plano, sin esperar a que termine todo el análisis. Su estado permite distinguir avisos pendientes, enviados y fallidos, con reintentos cuando corresponde. La recepción depende de la disponibilidad de Slack y de la configuración de sus canales.
+Para una activación deliberada, establece `SLACK_DELIVERY_SINCE` con la fecha y hora de la nueva habilitación en ISO 8601 con zona horaria y recrea la API y el worker con el mismo valor. Las notificaciones creadas antes de ese instante quedan fuera de la cola activa y de los reintentos manuales. Usa un corte nuevo en cada activación. Para desactivar el canal, deja la variable vacía y recrea ambos servicios.
 
 **Email queda preparado y desactivado por defecto.** Cada destino puede guardar uno o varios destinatarios separados por comas. La sección **Configuración SMTP**, dentro de Variables de Configuración, permite guardar servidor, puerto, seguridad TLS, usuario, contraseña y remitente. Para utilizar este canal en el futuro basta completar esa configuración, definir destinatarios y activar el envío explícitamente.
 

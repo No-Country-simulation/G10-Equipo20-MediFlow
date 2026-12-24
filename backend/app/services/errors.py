@@ -1,3 +1,7 @@
+class DuplicateDocument(Exception):
+    pass
+
+
 class DocumentError(Exception):
     def __init__(self, status_code: int, detail: str, document_id=None, *, validation=None):
         super().__init__(detail)

@@ -11,7 +11,7 @@ interface SMTPConfig {
   <section class="panel admin-panel">
     <h2>Configuración SMTP</h2>
     <p class="muted">Base para avisos por email al entregarse un documento o ingresar a revisión humana.
-      El envío está desactivado por defecto. Los destinatarios se definen al editar cada destino.</p>
+      El envío está desactivado por defecto. Los destinatarios se definen al editar cada destino</p>
     @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
     @if (message()) { <p class="notice" role="status">{{ message() }}</p> }
     @if (loaded()) {
@@ -23,12 +23,12 @@ interface SMTPConfig {
         </select></label>
         <label>Usuario<input name="smtpUsername" [(ngModel)]="config.username" maxlength="255" autocomplete="off" /></label>
         <label>Contraseña<input name="smtpPassword" [(ngModel)]="password" type="password" autocomplete="new-password"
-          [placeholder]="config.password_configured ? 'Guardada · deja vacío para conservarla' : 'Sin configurar'" /></label>
+          [placeholder]="config.password_configured ? 'Guardada, deja vacío para conservarla' : 'Sin configurar'" /></label>
         <label class="check-option"><input name="smtpClear" [(ngModel)]="clearPassword" type="checkbox" /> Borrar contraseña guardada</label>
-        <label>Email remitente<input name="smtpSender" [(ngModel)]="config.sender" type="email" email placeholder="notificaciones@hospital.com" /></label>
+        <label>Correo del remitente<input name="smtpSender" [(ngModel)]="config.sender" type="email" email placeholder="notificaciones@hospital.com" /></label>
         <label class="check-option"><input name="smtpEnabled" [(ngModel)]="config.enabled" type="checkbox" /> Activar envío por email</label>
-        <p class="muted">{{ config.enabled ? 'Al guardar, se habilitarán los avisos de los próximos documentos.' : 'Desactivado: puedes guardar las credenciales sin enviar correos.' }}
-          Los avisos contienen un enlace a MediFlow, sin adjuntar documentos clínicos.</p>
+        <p class="muted">{{ config.enabled ? 'Al guardar, se habilitarán los avisos de los próximos documentos' : 'Desactivado: puedes guardar las credenciales sin enviar correos' }}
+          Los avisos contienen un enlace a MediFlow, sin adjuntar documentos clínicos</p>
         <button class="primary" [disabled]="busy() || form.invalid">{{ busy() ? 'Guardando…' : 'Guardar SMTP' }}</button>
       </form>
     }
@@ -51,7 +51,7 @@ export class SMTPSettings {
       this.config = await this.api.write<SMTPConfig>('/admin/smtp', 'PUT', {...fields,
         ...(this.password ? {password: this.password} : {}), clear_password: this.clearPassword});
       this.password = ''; this.clearPassword = false;
-      this.message.set(this.config.enabled ? 'SMTP guardado y envío activado.' : 'SMTP guardado. El envío sigue desactivado.');
+      this.message.set(this.config.enabled ? 'SMTP guardado y envío activado' : 'SMTP guardado. El envío sigue desactivado');
     } catch (e) { this.error.set((e as Error).message); }
     finally { this.busy.set(false); }
   }

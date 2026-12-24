@@ -76,3 +76,18 @@ Desktop.ini
 /samples
 
 /backend/scripts/*
+
+# Contexto de trabajo local y preparación del respaldo privado
+**/AGENTS.md
+**/AGENTS.override.md
+**/CONTEXT.md
+**/DECISIONS.md
+**/PROGRESS.md
+**/CLAUDE.md
+**/GEMINI.md
+**/.ai/
+**/docs/ai/
+**/.codex/
+**/.cursor/rules/
+**/.github/copilot-instructions.md
+/.secrets-export/

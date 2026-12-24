@@ -66,8 +66,17 @@ class LocalDocumentStorage:
         yield path
 
 
+class GuestSampleStorage(LocalDocumentStorage):
+    backend = "sample"
+
+    def __init__(self):
+        super().__init__(Path("/var/lib/mediflow-samples"))
+
+
 def get_storage(settings, backend=None, bucket=None):
     selected = backend or settings.storage_backend
+    if backend == "sample":
+        return GuestSampleStorage()
     if selected == "local" and os.environ.get("TESTING") == "1":
         return LocalDocumentStorage(settings.documents_dir)
     if selected != "r2":

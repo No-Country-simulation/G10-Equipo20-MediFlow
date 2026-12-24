@@ -8,8 +8,8 @@ import { DestinationDetail } from "./models";
   selector: "app-destination-edit",
   imports: [FormsModule, RouterLink],
   template: `
-    <div class="page-heading"><div><a routerLink="/destinations">← Destinos y reglas</a>
-      <h1>EDITAR DESTINO</h1><p class="subtitle">Datos del destino y contactos para notificaciones.</p></div></div>
+    <div class="page-heading"><div><a routerLink="/destinations">Destinos y reglas</a>
+      <h1>EDITAR DESTINO</h1></div></div>
     @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
     @if (message()) { <p class="notice" role="status">{{ message() }}</p> }
     @if (destination(); as item) {
@@ -24,11 +24,12 @@ import { DestinationDetail } from "./models";
           <option [ngValue]="true">Activo</option><option [ngValue]="false">Inactivo</option>
         </select></label>
         <label>Slack<input type="password" name="slack" [(ngModel)]="item.slack_webhook_url" maxlength="512"
-          autocomplete="new-password" placeholder="https://hooks.slack.com/services/…" aria-describedby="slack-help" /></label>
-        <p id="slack-help" class="muted">Webhook del canal que recibirá una notificación cuando un documento llegue a esta bandeja, por entrega o para revisión humana. Deja el campo vacío para desactivar las notificaciones.</p>
-        <label>Email<input name="emails" [(ngModel)]="emailRecipients" maxlength="16000"
+          autocomplete="new-password" placeholder="https://hooks.slack.com/services/…" aria-describedby="slack-help"
+          [disabled]="!api.config().slack_enabled" /></label>
+        <p id="slack-help" class="muted">{{ api.config().slack_enabled ? "Webhook para avisos de entrega o revisión. Deja el campo vacío para desactivar el canal de este destino" : "Canal desactivado en esta instalación. La configuración guardada se conserva" }}</p>
+        <label>Correo electrónico<input name="emails" [(ngModel)]="emailRecipients" maxlength="16000"
           placeholder="area@hospital.com, responsable@hospital.com" aria-describedby="email-help" /></label>
-        <p id="email-help" class="muted">Puedes agregar hasta 50 destinatarios separados por comas. Los correos solo se enviarán si el superadministrador configura y activa SMTP.</p>
+        <p id="email-help" class="muted">Puedes agregar hasta 50 destinatarios separados por comas. Los correos solo se enviarán si el superadministrador configura y activa SMTP</p>
         <div class="actions"><button class="primary" [disabled]="busy() || form.invalid">{{ busy() ? 'Guardando…' : 'Guardar cambios' }}</button>
           <a class="secondary" routerLink="/destinations">Volver</a></div>
       </form>
@@ -56,16 +57,16 @@ export class DestinationEditPage implements OnInit {
   async save() {
     const item = this.destination();
     if (!item || this.busy()) return;
-    const slack = item.slack_webhook_url.trim();
+    const slack = this.api.config().slack_enabled ? item.slack_webhook_url.trim() : null;
     if (slack && !/^https:\/\/hooks\.slack\.com(?::443)?\/services\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/.test(slack)) {
-      this.error.set("Introduce un webhook válido de Slack (https://hooks.slack.com/services/…)."); return;
+      this.error.set("Introduce un webhook válido de Slack (https://hooks.slack.com/services/…)"); return;
     }
     this.busy.set(true); this.error.set(""); this.message.set("");
     try {
       await this.api.updateDestination(item.code, {name: item.name.trim(), kind: item.kind,
-        active: item.active, slack_webhook_url: slack,
+        active: item.active, ...(slack === null ? {} : { slack_webhook_url: slack }),
         emails: this.emailRecipients.split(',').map(email => email.trim()).filter(Boolean)});
-      this.message.set("Destino y contactos guardados.");
+      this.message.set("Destino y contactos guardados");
     } catch (error) { this.error.set((error as Error).message); }
     finally { this.busy.set(false); }
   }

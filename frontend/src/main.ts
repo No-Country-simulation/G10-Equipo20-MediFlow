@@ -7,6 +7,7 @@ import { provideRouter } from "@angular/router";
 import { App } from "./app/app";
 import { Root } from "./app/root";
 import { AuthPage } from "./app/auth.page";
+import { GuestPage } from "./app/guest.page";
 import { PortalPage } from "./app/portal.page";
 import { inject } from "@angular/core";
 import { Router } from "@angular/router";
@@ -44,6 +45,7 @@ bootstrapApplication(Root, {
     provideRouter([
       { path: "", pathMatch: "full", redirectTo: "login" },
       { path: "login", component: AuthPage },
+      { path: "invitado", component: GuestPage },
       { path: "registro", component: AuthPage },
       { path: "administradores", component: AuthPage },
       { path: "portal", component: PortalPage, canActivate: [roleGuard("PATIENT", "/login")] },

@@ -16,7 +16,7 @@ from app.services.storage import DocumentStorage, LocalDocumentStorage
 from app.services.validation import validate_content, validate_filename
 from app.services.lifecycle import initialize_history, transition
 from app.schemas.lifecycle import DocumentStatus
-from app.services.errors import DocumentError
+from app.services.errors import DocumentError, DuplicateDocument
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,12 @@ class DocumentService:
         self.max_bytes = max_bytes
         self.country = country
 
-    def ingest(self, filename: str | None, source: BinaryIO) -> DocumentResponse:
+    def check_duplicate(self, digest: str, allow_duplicate: bool) -> None:
+        duplicate = self.repository.exact_duplicate(self.country, digest)
+        if duplicate and not allow_duplicate:
+            raise DuplicateDocument()
+
+    def ingest(self, filename: str | None, source: BinaryIO, *, allow_duplicate: bool = True) -> DocumentResponse:
         document_id = uuid4()
         # El rechazo conserva solo una referencia auditable, nunca el binario invalido.
         display_name = (filename or "archivo_sin_nombre").replace("\\", "/").rsplit("/", 1)[-1]
@@ -48,6 +53,7 @@ class DocumentService:
                 document.size_bytes = size
                 detected = validate_content(path, expected_format, size)
                 document.sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+                self.check_duplicate(document.sha256, allow_duplicate)
                 if self.storage.backend == "r2":
                     stem = unicodedata.normalize("NFKD", Path(name).stem).encode("ascii", "ignore").decode()
                     slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", stem).strip("-_")[:100] or "documento"
@@ -87,7 +93,7 @@ class DocumentService:
                         logger.error("No se pudo limpiar el archivo de documento %s", document_id)
             raise
 
-    def ingest_text(self, text: str, origin_channel: str) -> DocumentResponse:
+    def ingest_text(self, text: str, origin_channel: str, *, allow_duplicate: bool = True) -> DocumentResponse:
         document_id = uuid4()
         data = json.dumps({"text": text, "country": self.country, "origin_channel": origin_channel}, ensure_ascii=False).encode("utf-8")
         if len(data) > self.max_bytes:
@@ -102,6 +108,7 @@ class DocumentService:
         initialize_history(document)
         saved = False
         try:
+            self.check_duplicate(document.sha256, allow_duplicate)
             with TemporaryDirectory(prefix="mediflow-text-") as temporary:
                 path = Path(temporary) / "texto.json"
                 path.write_bytes(data)

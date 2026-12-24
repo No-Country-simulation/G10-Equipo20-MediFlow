@@ -16,10 +16,13 @@
             "tsConfig": "tsconfig.app.json",
             "index": "src/index.html",
             "styles": ["src/styles.css"],
+            "allowedCommonJsDependencies": ["sweetalert2"],
+            "assets": [{"glob": "*.txt", "input": "licenses", "output": "licenses"}],
             "outputPath": "dist/mediflow"
           },
           "configurations": {
             "production": {
+              "optimization": {"scripts": true, "styles": {"minify": true, "inlineCritical": false}},
               "outputHashing": "all",
               "budgets": [
                 {

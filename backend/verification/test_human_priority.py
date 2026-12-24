@@ -67,6 +67,10 @@ def test_ambiguity_requires_explicit_confirmation(client, session, action):
 @pytest.mark.parametrize('action', ['APPROVE', 'CORRECT'])
 def test_confirm_priority_preserves_original_audits_routes_and_notifies(client, session, level, destination, action):
     document, original = ambiguous_document(session)
+    from datetime import timedelta
+    from app.core.config import get_settings
+    app.dependency_overrides[get_settings] = lambda: get_settings().model_copy(
+        update={"slack_delivery_since": datetime.now(UTC) - timedelta(days=1)})
     session.get(Destination, destination).slack_webhook_url = 'https://hooks.slack.com/services/TEST/CHANNEL/FAKE'
     session.flush()
     app.dependency_overrides[require_staff] = lambda: {'id': 'real-reviewer', 'role': 'EMPLOYEE',
@@ -123,3 +127,35 @@ def test_ambiguous_document_can_be_rejected_without_inventing_priority(client, s
     response = client.post(f'/documents/{document.document_id}/review', json=payload(action='REJECT'))
     assert response.status_code == 200 and response.json()['status'] == 'RECHAZADO'
     assert response.json()['priority']['ambiguous'] is True
+
+
+def test_review_assignment_blocks_other_operators_until_expired(client, session):
+    from datetime import timedelta
+
+    doc, _ = ambiguous_document(session)
+    root = f"/documents/{doc.document_id}"
+    def authenticate(actor_id, permission="DOCUMENTS_REVIEW"):
+        app.dependency_overrides[require_staff] = lambda: {
+            "id": actor_id, "role": "EMPLOYEE", "permissions": [permission, "DOCUMENTS_READ"],
+        }
+
+    authenticate("reader", "DOCUMENTS_READ")
+    assert client.put(f"{root}/review-assignment?action=CLAIM").status_code == 403
+    authenticate("reviewer-one")
+    first = client.put(f"{root}/review-assignment?action=CLAIM")
+    assert first.status_code == 200, first.text
+    assert first.json()["review_assignee"] == "reviewer-one"
+    authenticate("reviewer-two")
+    assert client.put(f"{root}/review-assignment?action=CLAIM").status_code == 409
+    assert client.put(f"{root}/review-assignment?action=RELEASE").status_code == 409
+    assert client.post(f"{root}/review", json=payload(action="REJECT")).json()["detail"] == "REVIEW_ASSIGNED_TO_OTHER"
+
+    doc.review_owner_until = datetime.now(UTC) - timedelta(seconds=1)
+    session.flush()
+    assert client.put(f"{root}/review-assignment?action=CLAIM").json()["review_assignee"] == "reviewer-two"
+    assert client.put(f"{root}/review-assignment?action=RELEASE").json()["review_assignee"] is None
+    history = client.get(f"{root}/history").json()
+    assert [(entry["reason"], entry["actor_id"]) for entry in history] == [
+        ("REVIEW_ASSIGNED", "reviewer-one"), ("REVIEW_ASSIGNED", "reviewer-two"), ("REVIEW_RELEASED", "reviewer-two"),
+    ]
+    assert client.post(f"{root}/review", json=payload(action="REJECT")).status_code == 200

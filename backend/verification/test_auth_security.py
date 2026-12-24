@@ -90,3 +90,21 @@ def test_bootstrap_uses_configured_identity_and_does_not_reset_existing_password
         bootstrap_admin.main()
     session.add.assert_not_called()
     assert existing.password_hash == 'existing-hash'
+
+
+def test_configuration_never_returns_provider_keys(client, session):
+    from app.core.auth import require_superadmin
+    from app.main import app
+
+    assert client.get('/admin/configuration').status_code == 401
+    app.dependency_overrides[require_superadmin] = lambda: {'id': 'test', 'role': 'SUPERADMIN'}
+    for name in ('APIKEY_GEMINI', 'APIKEY_OPENAI'):
+        secret = 'synthetic-secret-for-' + name
+        assert client.put(f'/admin/configuration/{name}', json={'value': secret}).status_code == 204
+        response = client.get('/admin/configuration')
+        assert response.headers['cache-control'] == 'no-store'
+        assert secret not in response.text
+        assert next(row for row in response.json() if row['name'] == name)['value'] is None
+        invalid = client.put(f'/admin/configuration/{name}', json={'value': {'secret': secret}})
+        assert invalid.status_code == 422
+        assert secret not in invalid.text

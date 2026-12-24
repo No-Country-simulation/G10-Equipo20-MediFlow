@@ -27,6 +27,7 @@ class DocumentResponse(DocumentMetadata):
     patient_id: int | None = None
     patient_match_status: str = "NOT_EVALUATED"
     patient_match_reason: str | None = None
+    review_assignee: str | None = None
 
 
 class DocumentList(BaseModel):

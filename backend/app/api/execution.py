@@ -16,7 +16,7 @@ from app.repositories.documents import DocumentRepository
 from app.schemas.document import DocumentResponse
 from app.services.documents import DocumentService
 from app.services.documentary_policy import PolicyInput
-from app.services.errors import DocumentError
+from app.services.errors import DocumentError, DuplicateDocument
 from app.services.jobs import enqueue
 from app.services.storage import get_storage
 
@@ -30,6 +30,7 @@ class TextInput(BaseModel):
     text: str = Field(min_length=1, max_length=200000)
     country: str = "EC"
     origin_channel: str = Field(default="MANUAL", min_length=1, max_length=100)
+    allow_duplicate: bool = True
 
 
 class JobResponse(BaseModel):
@@ -55,7 +56,10 @@ def ingest_text(request: TextInput, session: Db, settings: Config):
         raise HTTPException(422, "PROCESSING_TEXT_LIMIT")
     try:
         return DocumentService(DocumentRepository(session), get_storage(settings), settings.max_upload_bytes,
-                               request.country).ingest_text(request.text, request.origin_channel.strip())
+                               request.country).ingest_text(request.text, request.origin_channel.strip(),
+                                                            allow_duplicate=request.allow_duplicate)
+    except DuplicateDocument:
+        raise HTTPException(409, "DOCUMENT_EXACT_DUPLICATE") from None
     except DocumentError as exc:
         raise HTTPException(exc.status_code, exc.detail) from None
     except OSError:
@@ -149,7 +153,10 @@ def notifications(document_id: UUID, session: Db, settings: Config):
         raise HTTPException(404, 'DOCUMENT_NOT_FOUND')
     return [{'id': row.id, 'level': row.level, 'destination_code': row.destination_code, 'status': row.status, 'attempts': row.attempts,
              'sent_at': row.sent_at, 'error_code': row.error_code,
-             'will_retry': row.retryable and row.attempts < settings.slack_max_attempts}
+             'can_retry': (settings.slack_enabled and row.created_at >= settings.slack_delivery_since
+                           and row.status in ('FAILED', 'UNKNOWN')),
+             'will_retry': (settings.slack_enabled and row.created_at >= settings.slack_delivery_since
+                            and row.retryable and row.attempts < settings.slack_max_attempts)}
             for row in session.scalars(select(SlackNotification).where(SlackNotification.document_id == document_id)
                                       .order_by(SlackNotification.id.desc()))]
 
@@ -164,18 +171,25 @@ def notification_status(document_id: UUID, session: Db, settings: Config):
     result = ProcessingResult.model_validate(document.processing_result) if document.processing_result else None
     eligible, reason = notification_eligibility(result)
     rows = session.scalars(select(SlackNotification).where(SlackNotification.document_id == document_id)).all()
-    return {'eligible': eligible, 'priority_reason': reason, **notification_configuration(settings),
-            **notification_delivery_summary(rows, settings.slack_max_attempts)}
+    active_rows = [row for row in rows if row.status == 'SENT'
+                   or (settings.slack_enabled and row.created_at >= settings.slack_delivery_since)]
+    summary = notification_delivery_summary(active_rows, settings.slack_max_attempts)
+    if not settings.slack_enabled and not summary['sent_count']:
+        summary.update(delivery_status='DISABLED', reason='SLACK_DISABLED')
+    return {'enabled': settings.slack_enabled, 'eligible': eligible, 'priority_reason': reason,
+            **notification_configuration(settings), **summary}
 
 
 @router.post('/documents/{document_id}/notifications/{notification_id}/retry', status_code=204,
              dependencies=[Depends(require_permission('DOCUMENTS_PROCESS'))])
-def retry_notification(document_id: UUID, notification_id: int, session: Db):
+def retry_notification(document_id: UUID, notification_id: int, session: Db, settings: Config):
+    if not settings.slack_enabled:
+        raise HTTPException(409, 'SLACK_DISABLED')
     row = session.scalar(select(SlackNotification).where(SlackNotification.id == notification_id,
         SlackNotification.document_id == document_id).with_for_update())
     if row is None:
         raise HTTPException(404, 'NOTIFICATION_NOT_FOUND')
-    if row.status not in ('FAILED', 'UNKNOWN'):
+    if row.created_at < settings.slack_delivery_since or row.status not in ('FAILED', 'UNKNOWN'):
         raise HTTPException(409, 'NOTIFICATION_NOT_RETRYABLE')
     row.status, row.retryable, row.attempts, row.error_code = 'PENDING', True, 0, None
     row.retry_at = datetime.now(UTC)

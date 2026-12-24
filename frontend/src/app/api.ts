@@ -6,14 +6,27 @@ export class ApiError extends Error {
     public detail: unknown,
     public validation?: Result['validation'],
   ) {
-    super(
-      typeof detail === "string"
-        ? detail.startsWith("PERMISSION_DENIED:") ? "Tu cuenta no tiene permiso para realizar esta acción." : detail.startsWith("REVIEW_HAS_UNRESOLVED_ISSUES:")
-          ? "La revisión conserva inconsistencias. Comprueba los campos y sus citas antes de resolver."
-          : label(detail)
-        : ((detail as { message?: string })?.message ?? "No se pudo completar la solicitud."),
-    );
+    super(requestMessage(status, detail));
   }
+}
+
+function requestMessage(status: number, detail: unknown): string {
+  const fallback = ({
+    401: "Inicia sesión para continuar",
+    403: "Tu cuenta no tiene permiso para realizar esta acción",
+    404: "No se encontró el registro solicitado",
+    409: "No se pudo guardar el cambio, comprueba los datos",
+    422: "Revisa los campos y vuelve a intentarlo",
+    429: "Demasiados intentos, espera unos minutos antes de volver a intentarlo",
+    503: "Servicio temporalmente no disponible"
+  } as Record<number, string>)[status] ?? "No se pudo completar la solicitud";
+  if (Array.isArray(detail) && detail.some(issue => issue?.loc?.at(-1) === "email")) {
+    return "Escribe una dirección de correo válida";
+  }
+  if (typeof detail !== "string") return fallback;
+  if (detail.startsWith("PERMISSION_DENIED:")) return "Tu cuenta no tiene permiso para realizar esta acción";
+  if (detail.startsWith("REVIEW_HAS_UNRESOLVED_ISSUES:")) return "Comprueba los campos y sus citas antes de resolver la revisión";
+  return label(detail, undefined, fallback);
 }
 export interface AccountInfo {id: number; role: string; country: string | null; email: string; name?: string; permissions?: string[]; denied_permissions?: string[];}
 @Injectable({ providedIn: "root" })
@@ -33,19 +46,20 @@ export class Api {
     default_country: "EC",
     timezone: "America/Guayaquil",
     max_upload_bytes: 10485760,
+    slack_enabled: false,
   });
   async request<T>(path: string, init?: RequestInit): Promise<T> {
     let response: Response;
     try {
       response = await fetch("/api" + path, { cache: "no-store", credentials: "same-origin", ...init });
     } catch {
-      throw new Error("No hay conexión con la API. Comprueba los contenedores e intenta de nuevo.");
+      throw new Error("No se pudo conectar, comprueba tu conexión e inténtalo de nuevo");
     }
     const data = await response.json().catch(() => null);
     if (!response.ok)
       throw new ApiError(
         response.status,
-        data?.detail ?? "Servicio no disponible. Intenta de nuevo.",
+        data?.detail ?? "Servicio no disponible. Intenta de nuevo",
         data?.validation,
       );
     return data as T;
@@ -65,7 +79,7 @@ export class Api {
   configure(): Promise<void> {
     return this.configuration ??= (async () => {
       const [config, countries, catalog] = await Promise.all([
-        this.request<{ default_country: string; timezone: string; max_upload_bytes: number }>("/config"),
+        this.request<{ default_country: string; timezone: string; max_upload_bytes: number; slack_enabled: boolean }>("/config"),
         this.request<{ code: string; name: string }[]>("/countries"),
         this.request<DocumentCatalog>("/document-types"),
       ]);
@@ -99,19 +113,26 @@ export class Api {
   history(id: string) {
     return this.request<StateEvent[]>(`/documents/${id}/history`);
   }
+  assignReview(id: string, action: "CLAIM" | "RELEASE") {
+    return this.write<DocumentRecord>(`/documents/${id}/review-assignment?action=${action}`, "PUT");
+  }
   reviews(id: string) {
     return this.request<ReviewAudit[]>(`/documents/${id}/reviews`);
   }
-  upload(file: File) {
+  upload(file: File, country: string, allowDuplicate = false) {
     const form = new FormData();
     form.append("file", file);
-    form.append("country", this.country());
+    form.append("country", country);
+    form.append("allow_duplicate", String(allowDuplicate));
     return this.request<DocumentRecord>("/documents", {
       method: "POST",
       body: form,
     });
   }
-  uploadText(text: string, origin_channel: string) {return this.write<DocumentRecord>("/documents/text", "POST", {text, origin_channel, country: this.country()});}
+  uploadText(text: string, origin_channel: string, country: string, allow_duplicate = false) {
+    return this.write<DocumentRecord>("/documents/text", "POST", { text, origin_channel, country, allow_duplicate });
+  }
+  duplicates(id: string) { return this.request<import("./models").DuplicateCandidate[]>(`/documents/${id}/duplicates`); }
   enqueue(id: string) {return this.write<import("./models").ProcessingJob>(`/documents/${id}/processing-jobs`, "POST");}
   latestJob(id: string) {return this.request<import("./models").ProcessingJob>(`/documents/${id}/processing-jobs/latest`);}
   backups(id: string) {return this.request<import("./models").Backup[]>(`/documents/${id}/backups`);}
@@ -185,13 +206,13 @@ export class Api {
       body: JSON.stringify(body),
     });
   }
-  async preview(id: string, page: number) {
-    const response = await fetch(`/api/documents/${id}/preview?page=${page}`, {
+  async preview(id: string, page: number, guest = false) {
+    const response = await fetch(guest ? `/api/guest/documents/${id}?page=${page}` : `/api/documents/${id}/preview?page=${page}`, {
       cache: "no-store",
       credentials: "same-origin",
     });
     if (!response.ok)
-      throw new Error("No se pudo mostrar esta página. Puedes descargar el PDF original.");
+      throw new Error("No se pudo mostrar esta página, vuelve a intentarlo");
     return {
       blob: await response.blob(),
       pages: Number(response.headers.get("X-Page-Count") || 1),
@@ -199,7 +220,7 @@ export class Api {
   }
   async original(id: string): Promise<Blob> {
     const r = await fetch(`/api/documents/${id}/file`, { cache: "no-store", credentials: "same-origin" });
-    if (!r.ok) throw new Error("No se pudo abrir el original. Intenta de nuevo.");
+    if (!r.ok) throw new Error("No se pudo abrir el original. Intenta de nuevo");
     return r.blob();
   }
 }

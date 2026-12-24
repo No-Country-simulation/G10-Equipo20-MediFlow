@@ -18,6 +18,10 @@ from app.schemas.processing import PriorityResult, RoutingResult
 WEBHOOK = 'https://hooks.slack.com/services/TEST/CHANNEL/FAKE'
 
 
+def slack_settings():
+    return get_settings().model_copy(update={"slack_delivery_since": datetime.now(UTC) - timedelta(days=1)})
+
+
 def test_contact_api_persistence_validation_and_secret_permissions(client):
     created = client.post('/destinations', json={'code': 'TEST_CONTACTS', 'name': 'Test destination', 'kind': 'QUEUE'})
     assert created.status_code == 201, created.text
@@ -49,7 +53,7 @@ def test_contact_api_persistence_validation_and_secret_permissions(client):
 
 @pytest.mark.parametrize('level', ['ROUTINE', 'URGENT'])
 def test_outbox_only_after_delivery_and_deduplicates(session, level):
-    settings = get_settings()
+    settings = slack_settings()
     session.add(Destination(code='TEST_DELIVERY', name='Delivery test', kind='QUEUE', active=True,
                             slack_webhook_url=WEBHOOK))
     doc = Document(document_id=uuid4(), original_filename='test.txt', format='text', size_bytes=1,
@@ -83,7 +87,7 @@ def test_outbox_only_after_delivery_and_deduplicates(session, level):
 
 
 def test_slack_transport_uses_destination_webhook():
-    notifier = SlackNotifier(get_settings())
+    notifier = SlackNotifier(slack_settings())
     with patch('app.services.notifications.httpx.Client') as client:
         client.return_value.__enter__.return_value.post.return_value = SimpleNamespace(status_code=200, text='ok')
         notifier.send('DELIVERED', {'text': 'Test'}, webhook=WEBHOOK)
@@ -113,8 +117,8 @@ def test_review_is_listed_and_notified_without_clinical_routing(client, session)
         routing=None, classification=None,
         validation=ValidationResult(valid=False, requires_human_review=True,
             issues=['MISSING_REQUIRED_FIELD:medication_frequency']))
-    schedule_notification(session, document, result, get_settings())
-    schedule_notification(session, document, result, get_settings())
+    schedule_notification(session, document, result, slack_settings())
+    schedule_notification(session, document, result, slack_settings())
     session.flush()
     rows = session.scalars(select(SlackNotification).where(SlackNotification.document_id == document.document_id)).all()
     assert len(rows) == 1
@@ -127,7 +131,7 @@ def test_review_is_listed_and_notified_without_clinical_routing(client, session)
 
 
 def test_critical_alert_uses_urgent_channel():
-    settings = get_settings().model_copy(update={})
+    settings = slack_settings().model_copy(update={})
     from pydantic import SecretStr
     settings.slack_webhook_url = SecretStr('https://hooks.slack.com/services/GENERAL/TEST/TEST')
     settings.slack_webhook_url_urgente = SecretStr(WEBHOOK)

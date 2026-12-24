@@ -18,6 +18,20 @@ Devuelve exclusivamente el objeto JSON solicitado. Conserva los valores y unidad
 """
 
 
+def response_schema(model: type[BaseModel]) -> dict:
+    schema = model.model_json_schema()
+    # These fields are computed locally after checking the source document.
+    for name, fields in {
+        "Evidence": ("original_quote", "match_strategy"),
+        "ExtractedField": ("original_value", "value_adjustment"),
+    }.items():
+        definition = schema.get("$defs", {}).get(name)
+        if definition is not None:
+            for field in fields:
+                definition["properties"].pop(field, None)
+    return schema
+
+
 class GeminiProvider:
     name = "gemini"
 
@@ -53,7 +67,7 @@ class GeminiProvider:
                         temperature=0,
                         max_output_tokens=16384,
                         response_mime_type="application/json",
-                        response_json_schema=schema.model_json_schema(),
+                        response_json_schema=response_schema(schema),
                         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
                     ),
                 )
@@ -169,9 +183,7 @@ class GeminiProvider:
             "literal verificable, omitelo. No extraigas priority_signal de recomendaciones "
             "condicionales como 'signos de alarma: acudir a Urgencias si...', controles futuros "
             "ni antecedente de un ingreso urgente: no describen urgencia actual. "
-            "evidence.original_quote y evidence.match_strategy son metadatos del servidor; "
-            "devuelvelos null si el esquema los solicita. "
-            "original_value y value_adjustment tambien son metadatos del servidor: devuelvelos null. "
+            "Si el esquema exige metadatos del servidor, usa null en esos campos. "
             "No agregues un punto final a un valor si ese punto no esta en el fragmento citado. "
             "El catalogo define los nombres recomendados; un campo ausente se omite incluso si "
             "es requerido para continuar automaticamente. No sugieras CIE-10 ni tratamientos. "

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Uuid, text, case, func
@@ -13,6 +13,7 @@ class Base(DeclarativeBase):
 class Document(Base):
     __tablename__ = "documents"
     __table_args__ = (
+        Index("ix_documents_country_sha256", "country", "sha256"),
         Index("ix_documents_patient_id", "patient_id"),
         CheckConstraint("size_bytes >= 0", name="ck_documents_size_positive"),
         CheckConstraint("format IN ('pdf', 'jpeg', 'png', 'text')", name="ck_documents_format"),
@@ -39,6 +40,15 @@ class Document(Base):
     patient_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("patients.id", ondelete="SET NULL"))
     patient_match_status: Mapped[str] = mapped_column(String(24), default="NOT_EVALUATED", server_default="NOT_EVALUATED")
     patient_match_reason: Mapped[str | None] = mapped_column(String(100))
+
+    review_owner_id: Mapped[str | None] = mapped_column(String(100))
+    review_owner_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def review_assignee(self) -> str | None:
+        if self.status == "EN_REVISION_HUMANA" and self.review_owner_until and self.review_owner_until > datetime.now(UTC):
+            return self.review_owner_id
+        return None
 
     @property
     def priority(self):

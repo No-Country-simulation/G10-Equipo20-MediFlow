@@ -1,45 +1,40 @@
 <div class="page-heading">
   <div>
-    <p class="eyebrow">INGESTA Y SEGUIMIENTO · {{ api.country() }}</p>
+
     <h1>Documentos</h1>
-    <p class="subtitle">Carga, consulta y revisa tus documentos clínicos.</p>
   </div>
+  @if (api.can("DOCUMENTS_UPLOAD")) {
+    <button type="button" class="primary heading-action" aria-controls="document-upload"
+      [attr.aria-expanded]="uploadOpen()" [disabled]="uploading()" (click)="uploadOpen.update(open => !open)">
+      <app-icon name="upload" />{{ uploadOpen() ? "Cerrar carga" : "Nueva carga" }}
+    </button>
+  }
 </div>
-@if (api.can("DOCUMENTS_UPLOAD")) {
-<section class="upload-card" aria-labelledby="upload-title">
-  <div class="upload-copy">
-    <h2 id="upload-title">Comienza con un documento</h2>
-    <p>El original se guarda en R2. Puedes validarlo y analizarlo más tarde, o ejecutar el triaje ahora.</p>
-    <span class="formats"
-      >PDF <i>·</i> JPG <i>·</i> PNG <i>·</i> Hasta
-      {{ api.config().max_upload_bytes / 1048576 }} MiB</span
-    >
-  </div>
+@if (api.can("DOCUMENTS_UPLOAD") && uploadOpen()) {
+<section id="document-upload" class="upload-card" aria-labelledby="upload-title">
+  <h2 id="upload-title" class="sr-only">Cargar documento</h2>
   <div class="upload-actions">
-    <div class="input-tabs"><button class="secondary" [class.active]="inputMode === 'file'" (click)="inputMode = 'file'">Archivo</button><button class="secondary" [class.active]="inputMode === 'text'" (click)="inputMode = 'text'">Texto</button></div>
+    <div class="input-tabs"><button class="secondary" [disabled]="uploading()" [class.active]="inputMode === 'file'" [attr.aria-pressed]="inputMode === 'file'" (click)="inputMode = 'file'">Archivo</button><button class="secondary" [disabled]="uploading()" [class.active]="inputMode === 'text'" [attr.aria-pressed]="inputMode === 'text'" (click)="inputMode = 'text'">Texto</button></div>
     @if (inputMode === 'text') {
-      <label>Texto clínico<textarea [(ngModel)]="clinicalText" maxlength="200000" rows="9" placeholder="Pega el contenido del documento" [disabled]="uploading()"></textarea></label>
-      <label>Canal de origen<input [(ngModel)]="originChannel" maxlength="100" /></label>
+      <label>Texto clínico<textarea [(ngModel)]="clinicalText" maxlength="200000" rows="4" placeholder="Pega el contenido del documento" [disabled]="uploading()"></textarea></label>
     } @else {
     <label class="dropzone" (dragover)="$event.preventDefault()" (drop)="drop($event)"
-      ><span class="upload-symbol">↑</span
-      ><strong>{{ file()?.name || "Arrastra tu archivo aquí" }}</strong
-      ><span>{{ file() ? size(file()!.size) : "o haz clic para seleccionarlo" }}</span
-      ><input
+      ><app-icon name="upload" class="upload-symbol" /><strong>{{ file()?.name || "Arrastra tu archivo aquí" }}</strong
+      ><span>{{ file() ? size(file()!.size) : "PDF, JPG o PNG. Seleccionar archivo" }}</span
+      >@if (!file()) { <small>Hasta {{ api.config().max_upload_bytes / 1048576 }} MiB</small> }<input
         type="file"
         accept=".pdf,.jpg,.jpeg,.png"
         (change)="choose($event)"
         [disabled]="uploading()"
         aria-label="Seleccionar documento" /></label
     >}
-    <button class="primary" [disabled]="(inputMode === 'file' ? !file() : !clinicalText.trim()) || uploading()" (click)="upload()">
+    <div class="upload-choices"><button class="primary" [disabled]="(inputMode === 'file' ? !file() : !clinicalText.trim()) || uploading()" (click)="upload()">
       {{ uploading() ? "Guardando documento…" : "Cargar documento" }}
-      <span>↗</span>
     </button>
     <button class="secondary" [disabled]="(inputMode === 'file' ? !file() : !clinicalText.trim()) || uploading() || !api.can('DOCUMENTS_PROCESS')" (click)="upload(true)">
       Cargar y analizar ahora
     </button>
-    <small class="muted">Cargar documento: solo guarda y valida. Cargar y analizar ahora: también ejecuta el proveedor elegido y el grafo.</small>
+    </div>
     @if (uploadError()) {
       <p class="error" role="alert">{{ uploadError() }}</p>
     }
@@ -47,25 +42,21 @@
 </section>
 }
 <section class="panel">
-  <div class="panel-heading">
-    <div>
-      <h2>
-        Documentos <span class="count">{{ total() }}</span>
-      </h2>
-      <p class="muted">Historial de cargas y estado del procesamiento</p>
-    </div>
-    <button class="secondary" (click)="load()" [disabled]="loading()">↻ Actualizar</button>
-  </div>
   <form class="filters document-filters" (ngSubmit)="load(true)">
     <div class="document-search">
       <label class="search">
-        <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" /></svg>
+        <app-icon name="search" class="search-icon" />
         <input name="search" [(ngModel)]="search" placeholder="Archivo, paciente, identificación o ID del documento"
           aria-label="Buscar por archivo, paciente, identificación o ID del documento" />
       </label>
       <button class="secondary" type="submit" [disabled]="loading()">Buscar</button>
     </div>
-    <p class="filter-help">Escribe un dato y pulsa Buscar o Enter. Los filtros se aplican al cambiar su selección.</p>
+    <button class="secondary" type="button" [attr.aria-expanded]="advanced()" (click)="advanced.set(!advanced())">{{ advanced() ? "Ocultar filtros" : "Más filtros" }}</button>
+    @if (hasFilters()) { <button class="secondary" type="button" (click)="clearFilters()">Limpiar</button> }
+    <label>Área<select name="area" [(ngModel)]="area" (ngModelChange)="load(true)">
+      <option value="">Todas las áreas</option>
+      @for (area of areas(); track area.code) { <option [value]="area.code">{{ area.name }}</option> }
+    </select></label>
     <label>Estado<select name="status" [(ngModel)]="status" (ngModelChange)="load(true)">
       <option value="">Todos los estados</option>
       @for (state of statuses; track state) { <option [value]="state">{{ label(state) }}</option> }
@@ -74,6 +65,7 @@
       <option value="">Todas las prioridades</option><option value="ROUTINE">Rutina</option>
       <option value="URGENT">Urgente</option><option value="CRITICAL">Crítica</option><option value="AMBIGUOUS">Pendiente de confirmar</option><option value="UNASSESSED">Sin evaluar</option>
     </select></label>
+    @if (advanced()) {
     <label>Tipo documental<select name="documentType" [(ngModel)]="documentType" (ngModelChange)="load(true)">
       <option value="">Todos los tipos</option>
       @for (type of api.catalog().types; track type.code) { <option [value]="type.code">{{ type.name }}</option> }
@@ -87,7 +79,8 @@
     <label>Calidad documental<select name="maxQuality" [(ngModel)]="maxQuality" (ngModelChange)="load(true)" aria-describedby="quality-help">
       <option value="">Todos los puntajes</option><option value="0.849">Menos de 85 %</option>
     </select></label>
-    <p id="quality-help" class="filter-help">La calidad resume legibilidad, campos completos, evidencia y consistencia. Este filtro no modifica el umbral configurado para cada tipo de documento.</p>
+    <p id="quality-help" class="filter-help">La calidad resume legibilidad, campos completos, evidencia y consistencia. Este filtro no modifica el umbral configurado para cada tipo de documento</p>
+    }
   </form>
   @if (error()) {
     <p class="error" role="alert">{{ error() }}</p>
@@ -95,16 +88,16 @@
     <div class="empty" role="status">Cargando documentos…</div>
   } @else if (!items().length) {
     <div class="empty">
-      <span class="empty-icon">▤</span>
+      <app-icon name="file-lines" class="empty-icon" />
       <h3>
         {{ hasFilters() ? "No hay coincidencias" : "Tu bandeja está lista" }}
       </h3>
       <p>
         {{
           hasFilters()
-            ? "Prueba otros datos de búsqueda o filtros."
+            ? "Prueba otros datos de búsqueda o filtros"
             : "Carga tu primer
-      documento para comenzar."
+      documento para comenzar"
         }}
       </p>
     </div>
@@ -114,7 +107,7 @@
         <thead>
           <tr>
             <th>Documento</th>
-            <th>Recibido · {{ api.country() }}</th>
+            <th>Recibido, {{ api.country() }}</th>
             <th>Estado</th>
             <th>Prioridad</th>
             <th>Tamaño</th>
@@ -129,7 +122,7 @@
                   ><span class="file-icon">{{ doc.format?.toUpperCase() || "—" }}</span
                   ><span
                     >{{ doc.original_filename
-                    }}<small>{{ doc.document_id.slice(0, 8) }} · {{ doc.country }}</small></span
+                    }}<small>{{ doc.document_id.slice(0, 8) }}, {{ doc.country }}</small></span
                   ></a
                 >
               </td>
@@ -142,7 +135,7 @@
               <td><span class="badge" [attr.data-priority]="doc.priority">{{ doc.priority && doc.priority !== 'UNASSESSED' ? label(doc.priority) : 'Sin evaluar' }}</span></td>
               <td>{{ size(doc.size_bytes) }}</td>
               <td>
-                <a class="text-link" [routerLink]="['/documents', doc.document_id]">Abrir ↗</a>
+                <a class="text-link" [routerLink]="['/documents', doc.document_id]" title="Abrir" aria-label="Abrir"><app-icon name="eye" /></a>
               </td>
             </tr>
           }
@@ -150,18 +143,5 @@
       </table>
     </div>
   }
-  <div class="pagination">
-    <span>{{ total() ? offset() + 1 : 0 }}–{{ offset() + items().length }} de {{ total() }}</span>
-    <div>
-      <button class="secondary" [disabled]="offset() === 0 || loading()" (click)="page(-1)">
-        ← Anterior</button
-      ><button
-        class="secondary"
-        [disabled]="offset() + 20 >= total() || loading()"
-        (click)="page(1)"
-      >
-        Siguiente →
-      </button>
-    </div>
-  </div>
+  <app-pager [total]="total()" [offset]="offset()" [busy]="loading()" (move)="page($event)" />
 </section>
